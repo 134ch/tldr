@@ -19,22 +19,15 @@ Stop reading 1,000-word chatbot walls and typing follow-up paragraphs. **TLDR** 
 
 ---
 
-## Repository Structure (`134ch/tldr`)
+## Open-Source Packages (`134ch/tldr`)
 
-- [`apps/web/`](apps/web/) — Phase 1 Website Frontend, Tri-Modal Interactive Playground, Cloud/Enterprise Onboarding (`access.html`), and GDPR Compliance & DPA Portal (`gdpr.html`).
-- `packages/core/` *(Phase 2)* — `TRIM / LOCK / DECIDE / RUN` state machine, speculative context pre-fetcher, and Semantic Decision Ledger.
-- `packages/mcp/` *(Phase 2)* — `MCP Apps (SEP-1865)` server rendering interactive decision cards natively inside Claude, ChatGPT, and VS Code.
-- `packages/cli/` *(Phase 2)* — Terminal TUI with hotkey Push-to-Talk mic and clipboard screenshot attach (`npx @134ch/tldr init`).
-- `packages/channels/` *(Phase 2)* — Native adapters for Slack Block Kit, Discord Components v2, Telegram Inline Keyboards (`editMessageText`), GitHub PR checks, and GitLab MR bots.
+- [`packages/core/`](packages/core/) (`@134ch/tldr-core`) — `TRIM / LOCK / DECIDE / RUN` state machine, protocol envelope types, and Semantic Decision Ledger contracts.
+- [`packages/stt-vision/`](packages/stt-vision/) (`@134ch/tldr-stt-vision`) — Provider-agnostic Push-to-Talk ASR and Screenshot Vision VLM interfaces with zero-retention ephemeral buffer purging.
+- [`packages/mcp/`](packages/mcp/) (`@134ch/tldr-mcp`) — `MCP Apps (SEP-1865)` server contracts and `ui://tldr/decision-card` tool schema for Claude, ChatGPT, and VS Code.
+- [`packages/cli/`](packages/cli/) (`@134ch/tldr`) — Terminal CLI command definitions (`init`, `connect`, `lock`) with local clipboard image and mic capture hooks.
+- [`packages/channels/`](packages/channels/) (`@134ch/tldr-channels`) — Native channel adapter contracts for Slack Block Kit, Discord Components, Telegram Bot, GitHub PRs, and GitLab MRs.
 
 ---
-
-## Local Frontend Preview
-
-```bash
-npm run dev
-# Serves apps/web on http://127.0.0.1:4321
-```
 
 ## License
 

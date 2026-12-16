@@ -1,0 +1,10 @@
+{
+  "name": "@134ch/tldr-mcp",
+  "version": "0.1.0",
+  "description": "MCP Apps (SEP-1865) ui:// resource contract and lock-decision tool schema for Claude, ChatGPT, and VS Code.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

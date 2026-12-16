@@ -1,0 +1,10 @@
+{
+  "name": "@134ch/tldr",
+  "version": "0.1.0",
+  "description": "Terminal CLI command definitions and configuration contracts for TLDR (Trim · Lock · Decide · Run).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "@134ch/tldr-channels",
+  "version": "0.1.0",
+  "description": "Cross-channel Lock Card adapter contracts for Slack, Discord, Telegram, GitHub PRs, and GitLab MRs.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "@134ch/tldr-core",
+  "version": "0.1.0",
+  "description": "Core TRIM -> LOCK -> DECIDE -> RUN transactional state machine, envelope contracts, and Semantic Decision Ledger types.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

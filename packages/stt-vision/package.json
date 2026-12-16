@@ -1,0 +1,10 @@
+{
+  "name": "@134ch/tldr-stt-vision",
+  "version": "0.1.0",
+  "description": "Zero-retention Push-to-Talk Speech-to-Text and Screenshot Vision VLM adapter interfaces for TLDR Lock Cards.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}
