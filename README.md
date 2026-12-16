@@ -1,3 +1,9 @@
+<p align="center">
+  <img src="assets/tldr-wordmark.svg" alt="TLDR" width="360">
+</p>
+<p align="center"><b>Trim · Lock · Decide · Run</b> — decision cards for AI agents, inside chat.</p>
+<p align="center"><a href="https://thetldr.app">Website</a> · <a href="https://thetldr.app/mcp">Remote MCP</a> · <a href="LICENSE">Apache-2.0</a></p>
+
 # TLDR — Trim · Lock · Decide · Run
 
 **Transactional LLM Decision Runtime** (Apache 2.0)

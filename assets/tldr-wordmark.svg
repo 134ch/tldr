@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="185 600 1562 870" role="img" aria-label="TLDR">
+<path fill="#0F0F10" fill-rule="evenodd" d="M225 728h345v98H456v334H338V826H225zM613 729h118v338h139v93H613zM1355 729h187c100 0 158 57 158 139 0 66-36 112-92 131l99 161h-132l-85-155h-17v155h-118zm118 98v95h55c35 0 54-19 54-48s-19-47-54-47z"/>
+<path fill="#0A47FF" fill-rule="evenodd" d="M915 729h168c132 0 222 86 222 215s-90 216-222 216H915zm117 102v226h48c65 0 106-45 106-113s-41-113-106-113z"/>
+<path stroke="#0A47FF" stroke-width="15" d="M1215 640l-12 68m40 24l59-52"/>
+<g transform="translate(1175 1122) rotate(-18) scale(2.3)">
+<path fill="#0F0F10" stroke="#F2F1ED" stroke-width="4.5" stroke-linejoin="round" d="M-12 72V10a12 12 0 0 1 24 0v34a11 11 0 0 1 22 0v6a10 10 0 0 1 20 0v8a9 9 0 0 1 18 0v42c0 24-14 38-34 40H8c-12-4-22-14-30-26L-44 84a9 9 0 0 1 14-12l18 18z"/>
+<path stroke="#F2F1ED" stroke-width="2.2" stroke-linecap="round" d="M12 46v16m22-10v14m20-6v12"/>
+</g>
+</svg>
