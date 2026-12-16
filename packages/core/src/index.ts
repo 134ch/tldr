@@ -62,3 +62,42 @@ export interface DecisionRuntime {
     visualAttachmentSha256?: string
   ): Promise<DecisionCommitPayload>;
 }
+
+export interface EphemeralInquiryAnswer {
+  readonly lockId: string;
+  readonly mode: EphemeralQueryMode;
+  readonly query: string;
+  readonly answer: string;
+  readonly stage: 'LOCK';
+  readonly sideQueriesLeakedToMainAgent: 0;
+  readonly attachmentSha256?: string;
+}
+
+export type CommitWithHash = DecisionCommitPayload & {
+  readonly ledgerSha256: string;
+  readonly chosenOption: DecisionOption;
+  readonly sideQueriesPurged: number;
+};
+
+export interface LedgerDecisionRecord {
+  readonly ledgerSha256: string;
+  readonly workspace: string;
+  readonly lockId: string;
+  readonly decisionId: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly selectedOptionId: string;
+  readonly selectedOptionLabel: string;
+  readonly signer: string;
+  readonly channel: string;
+  readonly visualAttachmentSha256?: string;
+  readonly committedAtIso: string;
+  readonly brief: DecisionBrief;
+  readonly commit: DecisionCommitPayload;
+}
+
+export { trimProposal } from './trim.ts';
+export type { TrimProposalOptions } from './trim.ts';
+export { SqliteDecisionLedger } from './ledger.ts';
+export { TldrDecisionRuntime } from './runtime.ts';
+export type { TldrRuntimeOptions } from './runtime.ts';

@@ -36,9 +36,8 @@ export interface VisionInspectProvider {
   ): Promise<ScreenshotInspectionResult>;
 }
 
-/** Zero-fills an ephemeral media buffer immediately after in-memory inference. */
-export function purgeEphemeralBuffer(buffer: Uint8Array): number {
-  const length = buffer.byteLength;
-  buffer.fill(0);
-  return length;
-}
+export { purgeEphemeralBuffer, sha256Hex } from './buffer.ts';
+export { EphemeralSttEngine } from './stt.ts';
+export type { EphemeralSttOptions } from './stt.ts';
+export { EphemeralVisionEngine } from './vision.ts';
+export type { EphemeralVisionOptions } from './vision.ts';

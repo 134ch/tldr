@@ -25,3 +25,24 @@ export const tldrLockDecisionToolSchema = {
     }
   }
 } as const;
+
+export {
+  TLDR_UI_MIME_TYPE,
+  renderDecisionCardHtml,
+  type DecisionCardRenderOptions
+} from './ui-card.ts';
+
+export {
+  McpServerHandler,
+  TLDR_MCP_PROTOCOL_VERSION,
+  TLDR_MCP_TOOLS,
+  createTldrMcpServer,
+  parseMcpCliFlags,
+  runMcpServerCli,
+  type HttpServerHandle,
+  type JsonRpcErrorObject,
+  type JsonRpcRequest,
+  type JsonRpcResponse,
+  type McpServerOptions,
+  type ParsedMcpCliFlags
+} from './server.ts';

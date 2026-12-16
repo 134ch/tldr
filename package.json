@@ -2,6 +2,7 @@
   "name": "@134ch/tldr-monorepo",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "TLDR (Trim · Lock · Decide · Run) — Transactional LLM Decision Runtime for CLI, MCP Apps, Slack, Discord, Telegram, GitHub PRs, and GitLab MRs.",
   "license": "Apache-2.0",
   "repository": {
@@ -12,6 +13,8 @@
     "packages/*"
   ],
   "scripts": {
-    "check": "node --version"
+    "check": "node --version",
+    "test": "node --test 'packages/*/test/*.test.ts' 'test/*.test.ts'",
+    "mcp": "node packages/mcp/src/server.ts"
   }
 }

@@ -1,10 +1,19 @@
 {
   "name": "@134ch/tldr-mcp",
   "version": "0.1.0",
-  "description": "MCP Apps (SEP-1865) ui:// resource contract and lock-decision tool schema for Claude, ChatGPT, and VS Code.",
+  "description": "MCP Apps (SEP-1865) ui:// resource contract, stdio + Streamable HTTP server, and lock-decision tools for Claude, ChatGPT, Gemini, and VS Code.",
   "license": "Apache-2.0",
   "type": "module",
+  "bin": {
+    "tldr-mcp": "./src/server.ts"
+  },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./server": "./src/server.ts",
+    "./ui-card": "./src/ui-card.ts"
+  },
+  "scripts": {
+    "start": "node ./src/server.ts",
+    "test": "node --test test/mcp.test.ts"
   }
 }

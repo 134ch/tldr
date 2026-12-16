@@ -5,6 +5,14 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./slack": "./src/slack.ts",
+    "./github-pr": "./src/github-pr.ts",
+    "./gitlab-mr": "./src/gitlab-mr.ts",
+    "./telegram": "./src/telegram.ts",
+    "./discord": "./src/discord.ts"
+  },
+  "scripts": {
+    "test": "node --test test/channels.test.ts"
   }
 }
