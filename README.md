@@ -27,8 +27,8 @@ Zero external npm runtime dependencies — runs natively on **Node.js `>= 22.23.
 | --- | --- | --- |
 | **`@134ch/tldr-core`** | [`packages/core/`](packages/core/) | `TRIM / LOCK / DECIDE / RUN` state machine (`TldrDecisionRuntime`), deterministic `trimProposal` distiller, and `SqliteDecisionLedger` (cosine + char-3gram precedent matching, JSON export, GDPR Art. 17 erasure). |
 | **`@134ch/tldr-stt-vision`** | [`packages/stt-vision/`](packages/stt-vision/) | `EphemeralSttEngine` (Push-to-Talk ASR + WAV/RIFF parsing) and `EphemeralVisionEngine` (PNG `IHDR` / JPEG / WebP inspection + SHA-256) with `finally`-guaranteed `purgeEphemeralBuffer` (`0 B` retained). |
-| **`@134ch/tldr-mcp`** | [`packages/mcp/`](packages/mcp/) | `MCP Apps (SEP-1865)` server (`ui://tldr/decision-card`) supporting both **Stdio JSON-RPC 2.0** and **Streamable HTTP** (`--http --port 3333`) with 5 interactive decision & ledger tools. |
-| **`@134ch/tldr`** | [`packages/cli/`](packages/cli/) | Terminal CLI (`tldr`) with `init`, `trim`, `lock`, `ledger`, and `mcp` subcommands for local workflows and CI hooks. |
+| **`@134ch/tldr-mcp`** | [`packages/mcp/`](packages/mcp/) | `MCP Apps (SEP-1865)` server (`ui://tldr/decision-card`) with host-adaptive `Claude` / `ChatGPT` / `Gemini` card themes supporting **Stdio JSON-RPC 2.0** and **Streamable HTTP** (`--http --port 3333`) across 5 interactive decision & ledger tools. |
+| **`@134ch/tldr`** | [`packages/cli/`](packages/cli/) | Terminal CLI (`tldr`) with `init`, `connect`, `trim`, `lock`, `ledger`, and `mcp` subcommands supporting both 100% local SQLite execution and optional `--relay https://thetldr.app` cloud relay sync. |
 | **`@134ch/tldr-channels`** | [`packages/channels/`](packages/channels/) | Native channel renderers, state transitions, and cryptographic webhook verifiers (`timingSafeEqual` HMAC-SHA256 / token) for **Slack**, **GitHub PRs**, **GitLab MRs**, **Telegram**, and **Discord**. |
 
 ---
@@ -53,10 +53,12 @@ node --test 'packages/*/test/*.test.ts' 'test/*.test.ts'
 
 ## CLI Usage (`@134ch/tldr`)
 
-Run directly with Node 22 via [`packages/cli/src/cli.ts`](packages/cli/src/cli.ts) (or via the `tldr` bin when linked/installed):
+Run directly with Node 22 via [`packages/cli/src/cli.ts`](packages/cli/src/cli.ts) (or via the `tldr` bin when linked/installed). Omitting `--relay` runs **100% locally** against your own SQLite ledger with zero external network calls.
+
+### Local-First Mode (Apache-2.0, Zero Cloud Egress)
 
 ```bash
-# 1. Initialize workspace config (tldr.config.json) & print MCP client instructions
+# 1. Initialize workspace config (tldr.config.json) & print Remote + Local MCP instructions
 node packages/cli/src/cli.ts init --workspace acme-eng --region weur
 
 # 2. Trim verbose prose or diff text from arguments or stdin
@@ -77,18 +79,65 @@ node packages/cli/src/cli.ts ledger lookup --query "Redis session revocation" --
 node packages/cli/src/cli.ts ledger export --workspace acme-eng --db ./tldr-ledger.sqlite
 node packages/cli/src/cli.ts ledger erase --workspace acme-eng --db ./tldr-ledger.sqlite
 
-# 5. Launch the MCP server (stdio by default, or Streamable HTTP)
+# 5. Launch the local MCP server (stdio by default, or Streamable HTTP)
 node packages/cli/src/cli.ts mcp
 node packages/cli/src/cli.ts mcp --http --port 3333 --db ./tldr-ledger.sqlite
 ```
 
+### Open-Core Cloud Relay Mode (`--relay https://thetldr.app`)
+
+Provision an API key (`tldr_wk_...`) at [`https://thetldr.app/access.html`](https://thetldr.app/access.html) to sync decisions across EU-jurisdiction D1 (`tldr-cloud-eu`), Workers AI STT/Vision, and enterprise team channels:
+
+```bash
+# 1. Bind workspace to the hosted Cloud Relay (writes relay_endpoint, mcp_url, and api_key to tldr.config.json)
+node packages/cli/src/cli.ts connect \
+  --workspace acme-eng \
+  --relay https://thetldr.app \
+  --api-key tldr_wk_your_workspace_key \
+  --region weur
+
+# 2. Trim, Lock + Ask + Decide, or inspect the shared Ledger through the Cloud Relay
+node packages/cli/src/cli.ts trim "Option A: Redis index. Option B: Stateless JWT." --relay https://thetldr.app --json
+node packages/cli/src/cli.ts lock "Option A: Redis index. Option B: Stateless JWT." \
+  --relay https://thetldr.app \
+  --ask "Does Option A break mobile refresh tokens?" \
+  --choose option-a \
+  --signer @lead \
+  --json
+node packages/cli/src/cli.ts ledger list --workspace acme-eng --relay https://thetldr.app --json
+```
+
 ---
 
-## Testing TLDR Inside MCP Clients
+## Connecting TLDR to Claude, ChatGPT, and Gemini (MCP Apps `SEP-1865`)
 
-Start the MCP server directly via `npm run mcp` (stdio) or `node packages/mcp/src/server.ts`. Replace `/ABSOLUTE/PATH/TO/tldr` below with your local clone path (or use `npx -y @134ch/tldr-mcp` once published).
+Choose either the **Zero-Install Remote Open-Core MCP** (`https://thetldr.app/mcp`) or the **Local Apache-2.0 Stdio / HTTP MCP** (`packages/mcp/src/server.ts`). Both render the host-adaptive `ui://tldr/decision-card` (`claude` warm parchment/terracotta, `chatgpt` crisp monochrome, `gemini` Google cobalt) via `hostTheme` / `?host=claude|chatgpt|gemini` and `ui/initialize` context detection.
 
-### 1. Gemini (Gemini CLI / Antigravity `mcp_config.json`)
+### Option A — Zero-Install Remote Open-Core MCP (`https://thetldr.app/mcp`)
+
+| Client | Configuration |
+| --- | --- |
+| **Claude** (Web / Desktop / Code) | Add Remote MCP Connector URL `https://thetldr.app/mcp`, or run `claude mcp add --transport http tldr https://thetldr.app/mcp` |
+| **ChatGPT** (Developer Mode / Remote MCP) | Add MCP Connector URL `https://thetldr.app/mcp` (Streamable HTTP JSON-RPC 2.0 + `SEP-1865` UI) |
+| **Gemini** (Gemini CLI / Antigravity `mcp_config.json`) | Configure `"httpUrl": "https://thetldr.app/mcp"` (or `"url": "https://thetldr.app/mcp"`) in `mcpServers.tldr` |
+
+Example Gemini / Antigravity remote entry:
+
+```json
+{
+  "mcpServers": {
+    "tldr": {
+      "httpUrl": "https://thetldr.app/mcp"
+    }
+  }
+}
+```
+
+### Option B — Local Apache-2.0 Stdio & Self-Hosted HTTP MCP
+
+Start the local MCP server directly via `npm run mcp` (stdio) or `node packages/mcp/src/server.ts`. Replace `/ABSOLUTE/PATH/TO/tldr` below with your local clone path (or use `npx -y @134ch/tldr-mcp` once published).
+
+#### 1. Gemini (Gemini CLI / Antigravity `mcp_config.json`)
 
 Add to `~/.gemini/settings.json` (Gemini CLI) or `~/.gemini/antigravity/mcp_config.json` (Antigravity):
 
@@ -106,7 +155,7 @@ Add to `~/.gemini/settings.json` (Gemini CLI) or `~/.gemini/antigravity/mcp_conf
 }
 ```
 
-### 2. Claude (Claude Desktop / Claude Code)
+#### 2. Claude (Claude Desktop / Claude Code)
 
 **Claude Desktop** (`claude_desktop_config.json`) or **Claude Code** (`.mcp.json`):
 
@@ -127,9 +176,9 @@ Or register in Claude Code with one command:
 claude mcp add tldr -- node /ABSOLUTE/PATH/TO/tldr/packages/mcp/src/server.ts
 ```
 
-### 3. ChatGPT (Streamable HTTP `--http --port 3333`)
+#### 3. ChatGPT (Local Streamable HTTP `--http --port 3333`)
 
-Launch TLDR's built-in Streamable HTTP MCP server (`node:http` with CORS enabled for web MCP hosts):
+Launch TLDR's built-in local Streamable HTTP MCP server (`node:http` with CORS enabled for web MCP hosts):
 
 ```bash
 node packages/mcp/src/server.ts --http --port 3333
@@ -139,20 +188,21 @@ npm run mcp -- --http --port 3333
 
 Endpoints exposed:
 - `POST http://127.0.0.1:3333/mcp` — Streamable HTTP JSON-RPC 2.0 endpoint (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`)
-- `GET http://127.0.0.1:3333/ui/decision-card` — Interactive `SEP-1865` HTML Decision Card (`ui://tldr/decision-card`)
+- `GET http://127.0.0.1:3333/ui/decision-card` — Interactive host-adaptive `SEP-1865` HTML Decision Card (`ui://tldr/decision-card`, accepts `?host=claude|chatgpt|gemini|auto`)
 - `GET http://127.0.0.1:3333/health` — Readiness & health JSON (`{"ok":true,...}`)
 
-To connect ChatGPT Developer Mode / Remote MCP Connectors to your local server, expose port `3333` over HTTPS (for example `cloudflared tunnel --url http://127.0.0.1:3333` or `ngrok http 3333`) and configure the connector URL as `https://<your-tunnel-host>/mcp`.
+To connect ChatGPT Developer Mode to your local server instead of `https://thetldr.app/mcp`, expose port `3333` over HTTPS (for example `cloudflared tunnel --url http://127.0.0.1:3333` or `ngrok http 3333`) and configure the connector URL as `https://<your-tunnel-host>/mcp`.
 
 ### Exposed MCP Tools & UI Resource
 
-- **UI Resource (`SEP-1865`)**: `ui://tldr/decision-card` (`text/html;profile=mcp-app`)
+- **UI Resource (`SEP-1865`)**: `ui://tldr/decision-card` (`text/html;profile=mcp-app`) rendered via `renderDecisionCardHtml({ hostTheme })`
 - **Tools**:
   1. `tldr_trim` — Distill verbose text into a 3-line `DecisionBrief` with options & speculative chips.
   2. `tldr_lock_decision` — Create a single-focus `LockEnvelope` (accepts `rawText` or structured `title`/`lines`/`options`) attached to `ui://tldr/decision-card`.
   3. `tldr_ask_in_lock` — Answer ephemeral `chip`, `stt` (`base64Audio`), or `vision` (`base64Image`) side-queries inside the lock with zero main-agent leakage and immediate buffer zeroing.
-  4. `tldr_decide_commit` — Commit the human's chosen option, purge side-queries, and record the SHA-256 precedent in the SQLite Decision Ledger.
+  4. `tldr_decide_commit` — Commit the human's chosen option, purge side-queries, and record the SHA-256 precedent in the SQLite / D1 Decision Ledger.
   5. `tldr_ledger_manage` — Run `lookup`, `list`, `export` (Art. 20), or `erase` (Art. 17) on the workspace ledger.
+
 
 ---
 

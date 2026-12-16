@@ -51,7 +51,7 @@ const SAMPLE_PROPOSAL = [
   'Option C: Postgres Session Table (strong ACID durability, adds ~12 ms query overhead).'
 ].join('\n');
 
-test('MCP contracts and self-contained SEP-1865 UI card HTML', () => {
+test('MCP contracts and host-adaptive SEP-1865 UI card HTML (claude, chatgpt, gemini, auto)', () => {
   assert.equal(TLDR_UI_RESOURCE_URI, 'ui://tldr/decision-card');
   assert.equal(tldrLockDecisionToolSchema.name, 'tldr_lock_decision');
   assert.equal(tldrLockDecisionToolSchema.uiResourceUri, TLDR_UI_RESOURCE_URI);
@@ -64,6 +64,7 @@ test('MCP contracts and self-contained SEP-1865 UI card HTML', () => {
 
   const html = renderDecisionCardHtml();
   assert.match(html, /<!DOCTYPE html>/);
+  assert.match(html, /data-theme="auto"/);
   assert.match(html, /ui:\/\/tldr\/decision-card/);
   assert.match(html, /postMessage/);
   assert.match(html, /tools\/call/);
@@ -71,6 +72,9 @@ test('MCP contracts and self-contained SEP-1865 UI card HTML', () => {
   assert.match(html, /tldr_ask_in_lock/);
   assert.match(html, /Ctrl\+V/);
   assert.match(html, /Mic \/ PTT/);
+  assert.match(html, /host-switcher/);
+  assert.match(html, /object-fit:\s*contain/);
+  assert.match(html, /viewBox="0 0 640 340"/);
   // Must remain self-contained (zero external CDN scripts/styles).
   assert.equal(/https?:\/\/cdn/i.test(html), false);
 
@@ -78,6 +82,201 @@ test('MCP contracts and self-contained SEP-1865 UI card HTML', () => {
   const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
   assert.ok(scriptMatch && scriptMatch[1]);
   assert.doesNotThrow(() => new vm.Script(scriptMatch[1]!));
+
+  // Verify explicit hostTheme presets & required tokens.
+  const claudeHtml = renderDecisionCardHtml({ hostTheme: 'claude' });
+  assert.match(claudeHtml, /data-theme="claude"/);
+  assert.match(claudeHtml, /#FAF9F5/i);
+  assert.match(claudeHtml, /#F3F1EA/i);
+  assert.match(claudeHtml, /#C96442/i);
+
+  const chatgptHtml = renderDecisionCardHtml({ hostTheme: 'chatgpt' });
+  assert.match(chatgptHtml, /data-theme="chatgpt"/);
+  assert.match(chatgptHtml, /#FFFFFF/i);
+  assert.match(chatgptHtml, /#F4F4F4/i);
+  assert.match(chatgptHtml, /#0D0D0D/i);
+
+  const geminiHtml = renderDecisionCardHtml({ hostTheme: 'gemini' });
+  assert.match(geminiHtml, /data-theme="gemini"/);
+  assert.match(geminiHtml, /#FFFFFF/i);
+  assert.match(geminiHtml, /#F0F4F9/i);
+  assert.match(geminiHtml, /#0B57D0/i);
+  assert.match(geminiHtml, /#D3E3FD/i);
+
+  // Execute inline UI card JS in a minimal DOM/postMessage VM sandbox to verify SEP-1865 ui/initialize
+  // & hostContext theme adaptation plus uncropped SVG diagnostic preview generation.
+  const elements = new Map<string, Record<string, unknown>>();
+  const makeEl = (id: string): Record<string, unknown> => {
+    const attrs: Record<string, string> = {};
+    const listeners = new Map<string, Array<(ev: unknown) => void>>();
+    const el: Record<string, unknown> = {
+      id,
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      src: '',
+      hidden: false,
+      disabled: false,
+      firstChild: null,
+      className: '',
+      classList: {
+        add: () => {},
+        remove: () => {},
+        toggle: () => {}
+      },
+      style: { setProperty: () => {} },
+      setAttribute: (k: string, v: string) => {
+        attrs[k] = v;
+      },
+      getAttribute: (k: string) => attrs[k] ?? null,
+      removeAttribute: (k: string) => {
+        delete attrs[k];
+      },
+      appendChild: () => {},
+      insertBefore: () => {},
+      querySelectorAll: () => [],
+      addEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      _trigger: (type: string, ev: unknown = {}) => {
+        for (const fn of listeners.get(type) ?? []) {
+          fn(ev);
+        }
+      }
+    };
+    elements.set(id, el);
+    return el;
+  };
+
+  for (const id of [
+    'tldr-lock-card',
+    'host-brand-badge',
+    'host-switcher',
+    'lock-id-label',
+    'stage-pill',
+    'card-title',
+    'brief-lines',
+    'precedent-banner',
+    'options-list',
+    'commit-receipt',
+    'chip-row',
+    'btn-ptt',
+    'btn-sample-shot',
+    'screenshot-input',
+    'ask-form',
+    'ask-input',
+    'inquiry-drawer',
+    'drawer-title',
+    'drawer-meta',
+    'drawer-body',
+    'drawer-preview',
+    'leak-counter'
+  ]) {
+    makeEl(id);
+  }
+
+  const postedMessages: unknown[] = [];
+  const docAttrs: Record<string, string> = {};
+  const windowListeners = new Map<string, Array<(ev: unknown) => void>>();
+  const mockWindow: Record<string, unknown> = {
+    location: { search: '' },
+    addEventListener: (type: string, fn: (ev: unknown) => void) => {
+      const list = windowListeners.get(type) ?? [];
+      list.push(fn);
+      windowListeners.set(type, list);
+    },
+    postMessage: (msg: unknown) => {
+      postedMessages.push(msg);
+    }
+  };
+  const mockParent = {
+    postMessage: (msg: unknown) => {
+      postedMessages.push(msg);
+    }
+  };
+  mockWindow.parent = mockParent;
+
+  const sandbox = {
+    window: mockWindow,
+    document: {
+      documentElement: {
+        style: { setProperty: () => {} },
+        setAttribute: (k: string, v: string) => {
+          docAttrs[k] = v;
+        },
+        getAttribute: (k: string) => docAttrs[k] ?? null
+      },
+      getElementById: (id: string) => elements.get(id) ?? makeEl(id),
+      createElement: () => makeEl('dyn'),
+      addEventListener: () => {}
+    },
+    navigator: {},
+    URLSearchParams,
+    Map,
+    Set,
+    Uint8Array,
+    btoa: (s: string) => Buffer.from(s, 'binary').toString('base64'),
+    encodeURIComponent,
+    Buffer
+  };
+
+  vm.runInNewContext(scriptMatch[1]!, sandbox);
+  assert.equal(docAttrs['data-theme'], 'auto');
+
+  const onMessage = (windowListeners.get('message') ?? [])[0];
+  assert.ok(onMessage);
+
+  // Receive SEP-1865 ui/initialize with ChatGPT hostContext
+  onMessage({
+    data: {
+      jsonrpc: '2.0',
+      id: 'init-1',
+      method: 'ui/initialize',
+      params: {
+        hostInfo: { name: 'ChatGPT' },
+        hostContext: { theme: 'light', host: 'chatgpt' }
+      }
+    }
+  });
+  assert.equal(docAttrs['data-theme'], 'chatgpt');
+
+  // Receive SEP-1865 ui/notifications/host-context-changed switching to Gemini
+  onMessage({
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/host-context-changed',
+      params: {
+        hostContext: { host: 'gemini', clientInfo: { name: 'Gemini' } }
+      }
+    }
+  });
+  assert.equal(docAttrs['data-theme'], 'gemini');
+
+  // Trigger Sample SVG preview in standby and verify uncropped SVG data URL uses Gemini palette
+  const sampleBtn = elements.get('btn-sample-shot') as { _trigger: (t: string) => void };
+  sampleBtn._trigger('click');
+  const previewImg = elements.get('drawer-preview') as { src: string; hidden: boolean };
+  assert.equal(previewImg.hidden, false);
+  assert.ok(previewImg.src.startsWith('data:image/svg+xml;charset=utf-8,'));
+  const decodedSvg = decodeURIComponent(previewImg.src.split(',')[1] ?? '');
+  assert.match(decodedSvg, /viewBox="0 0 640 340"/);
+  assert.match(decodedSvg, /#0B57D0/i);
+  assert.match(decodedSvg, /#F0F4F9/i);
+
+  // Switch dynamically to Claude via hostContext and confirm SVG preview re-renders with Claude palette
+  onMessage({
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/host-context-changed',
+      params: { host: 'claude' }
+    }
+  });
+  assert.equal(docAttrs['data-theme'], 'claude');
+  const updatedSvg = decodeURIComponent(previewImg.src.split(',')[1] ?? '');
+  assert.match(updatedSvg, /#FAF9F5/i);
+  assert.match(updatedSvg, /#C96442/i);
 });
 
 test('Stdio MCP subprocess roundtrip: initialize, resources, all 5 tools, zero leaks, and ledger lifecycle', async () => {
@@ -182,6 +381,24 @@ test('Stdio MCP subprocess roundtrip: initialize, resources, all 5 tools, zero l
     assert.equal(contents[0]?.uri, TLDR_UI_RESOURCE_URI);
     assert.equal(contents[0]?.mimeType, TLDR_UI_MIME_TYPE);
     assert.match(contents[0]?.text ?? '', /tldr_decide_commit/);
+
+    const resReadGemini = await sendRpc('resources/read', {
+      uri: `${TLDR_UI_RESOURCE_URI}?hostTheme=gemini`
+    });
+    const geminiContents = (
+      resReadGemini.result as { contents: Array<{ text: string }> }
+    ).contents;
+    assert.match(geminiContents[0]?.text ?? '', /data-theme="gemini"/);
+    assert.match(geminiContents[0]?.text ?? '', /#0B57D0/i);
+
+    const resReadClaude = await sendRpc('resources/read', {
+      uri: `${TLDR_UI_RESOURCE_URI}?host=claude`
+    });
+    const claudeContents = (
+      resReadClaude.result as { contents: Array<{ text: string }> }
+    ).contents;
+    assert.match(claudeContents[0]?.text ?? '', /data-theme="claude"/);
+    assert.match(claudeContents[0]?.text ?? '', /#C96442/i);
 
     // 5. tools/list
     const toolsList = await sendRpc('tools/list');
@@ -418,12 +635,40 @@ test('Streamable HTTP MCP subprocess (--http --port 0): /health, /ui/decision-ca
     assert.equal(healthJson.transport, 'streamable-http');
     assert.equal(healthJson.tools.length, 5);
 
-    // 3. GET /ui/decision-card
+    // 3. GET /ui/decision-card (+ ?host=claude|chatgpt|gemini)
     const uiRes = await fetch(`${baseUrl}/ui/decision-card`);
     assert.equal(uiRes.status, 200);
     const uiHtml = await uiRes.text();
     assert.match(uiHtml, /ui:\/\/tldr\/decision-card/);
     assert.match(uiHtml, /tldr_decide_commit/);
+    assert.match(uiHtml, /data-theme="auto"/);
+    assert.match(uiHtml, /object-fit:\s*contain/);
+
+    const claudeUiRes = await fetch(`${baseUrl}/ui/decision-card?host=claude`);
+    assert.equal(claudeUiRes.status, 200);
+    const claudeUiHtml = await claudeUiRes.text();
+    assert.match(claudeUiHtml, /data-theme="claude"/);
+    assert.match(claudeUiHtml, /#FAF9F5/i);
+    assert.match(claudeUiHtml, /#F3F1EA/i);
+    assert.match(claudeUiHtml, /#C96442/i);
+    assert.match(claudeUiHtml, /object-fit:\s*contain/);
+
+    const chatgptUiRes = await fetch(`${baseUrl}/ui/decision-card?host=chatgpt`);
+    assert.equal(chatgptUiRes.status, 200);
+    const chatgptUiHtml = await chatgptUiRes.text();
+    assert.match(chatgptUiHtml, /data-theme="chatgpt"/);
+    assert.match(chatgptUiHtml, /#F4F4F4/i);
+    assert.match(chatgptUiHtml, /#0D0D0D/i);
+    assert.match(chatgptUiHtml, /object-fit:\s*contain/);
+
+    const geminiUiRes = await fetch(`${baseUrl}/ui/decision-card?host=gemini`);
+    assert.equal(geminiUiRes.status, 200);
+    const geminiUiHtml = await geminiUiRes.text();
+    assert.match(geminiUiHtml, /data-theme="gemini"/);
+    assert.match(geminiUiHtml, /#F0F4F9/i);
+    assert.match(geminiUiHtml, /#0B57D0/i);
+    assert.match(geminiUiHtml, /#D3E3FD/i);
+    assert.match(geminiUiHtml, /object-fit:\s*contain/);
 
     // Helper for POST /mcp
     let sessionId: string | null = null;

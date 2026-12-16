@@ -2,9 +2,36 @@ import type { LockEnvelope } from '../../core/src/index.ts';
 
 export const TLDR_UI_MIME_TYPE = 'text/html;profile=mcp-app' as const;
 
+export type HostTheme = 'claude' | 'chatgpt' | 'gemini' | 'auto';
+export type ResolvedHostTheme = 'claude' | 'chatgpt' | 'gemini';
+
 export interface DecisionCardRenderOptions {
   readonly initialLock?: LockEnvelope;
   readonly enableHttpFallback?: boolean;
+  readonly hostTheme?: HostTheme;
+}
+
+export function normalizeHostTheme(raw?: string | null): HostTheme {
+  if (!raw) return 'auto';
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'claude' || normalized.includes('claude') || normalized.includes('anthropic')) {
+    return 'claude';
+  }
+  if (normalized === 'chatgpt' || normalized.includes('chatgpt') || normalized.includes('openai')) {
+    return 'chatgpt';
+  }
+  if (
+    normalized === 'gemini' ||
+    normalized.includes('gemini') ||
+    normalized.includes('google') ||
+    normalized.includes('antigravity')
+  ) {
+    return 'gemini';
+  }
+  if (normalized === 'auto') {
+    return 'auto';
+  }
+  return 'auto';
 }
 
 function safeJsonEmbed(value: unknown): string {
@@ -19,34 +46,149 @@ function safeJsonEmbed(value: unknown): string {
 export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}): string {
   const initialLockJson = options.initialLock ? safeJsonEmbed(options.initialLock) : 'null';
   const httpFallbackFlag = options.enableHttpFallback ? 'true' : 'false';
+  const initialHostTheme: HostTheme = normalizeHostTheme(options.hostTheme ?? 'auto');
+  const initialHostThemeJson = safeJsonEmbed(initialHostTheme);
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="${initialHostTheme}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>TLDR Decision Lock Card · ui://tldr/decision-card</title>
   <style>
-    :root {
-      --bg-paper: #f6f8fb;
-      --bg-card: #ffffff;
-      --bg-tray: #eef2f7;
-      --ink: #151a24;
+    :root,
+    :root[data-theme="auto"],
+    [data-theme="auto"] {
+      --bg-paper: #FAF9F5;
+      --bg-card: #FFFFFF;
+      --bg-tray: #F3F1EA;
+      --bg-option-hover: #FAF8F4;
+      --ink: #151A24;
       --ink-sub: #475569;
-      --ink-muted: #64748b;
-      --line: #dbe3ee;
-      --line-strong: #94a3b8;
-      --lock-ink: #9a3412;
-      --lock-bg: #ffedd5;
-      --lock-edge: #fdba74;
+      --ink-muted: #64748B;
+      --line: #DBE3EE;
+      --line-strong: #94A3B8;
+      --accent: #151A24;
+      --accent-ink: #FFFFFF;
+      --lock-ink: #9A3412;
+      --lock-bg: #FFEDD5;
+      --lock-edge: #FDBA74;
       --run-ink: #166534;
-      --run-bg: #dcfce7;
-      --run-edge: #86efac;
-      --signal: #1d4ed8;
-      --signal-bg: #eff6ff;
-      --signal-edge: #93c5fd;
+      --run-bg: #DCFCE7;
+      --run-edge: #86EFAC;
+      --signal: #1D4ED8;
+      --signal-bg: #EFF6FF;
+      --signal-edge: #93C5FD;
+      --rec-border: #1D4ED8;
+      --rec-bg: #EFF6FF;
+      --keycap-bg: #FFFFFF;
+      --keycap-ink: #151A24;
+      --keycap-border: #94A3B8;
+      --keycap-rec-bg: #1D4ED8;
+      --keycap-rec-ink: #FFFFFF;
+      --keycap-rec-border: #1D4ED8;
+      --card-top-accent: #151A24;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    :root[data-theme="claude"],
+    [data-theme="claude"] {
+      --bg-paper: #FAF9F5;
+      --bg-card: #FFFFFF;
+      --bg-tray: #F3F1EA;
+      --bg-option-hover: #FAF8F4;
+      --ink: #1F1E1C;
+      --ink-sub: #5C5852;
+      --ink-muted: #78736A;
+      --line: #DED9CE;
+      --line-strong: #C5BEB0;
+      --accent: #C96442;
+      --accent-ink: #FFFFFF;
+      --lock-ink: #9A3412;
+      --lock-bg: #FDF3EF;
+      --lock-edge: #C96442;
+      --run-ink: #166534;
+      --run-bg: #DCFCE7;
+      --run-edge: #86EFAC;
+      --signal: #C96442;
+      --signal-bg: #FDF3EF;
+      --signal-edge: #C96442;
+      --rec-border: #C96442;
+      --rec-bg: #FDF3EF;
+      --keycap-bg: #FFFFFF;
+      --keycap-ink: #1F1E1C;
+      --keycap-border: #C5BEB0;
+      --keycap-rec-bg: #C96442;
+      --keycap-rec-ink: #FFFFFF;
+      --keycap-rec-border: #C96442;
+      --card-top-accent: #C96442;
+    }
+
+    :root[data-theme="chatgpt"],
+    [data-theme="chatgpt"] {
+      --bg-paper: #FFFFFF;
+      --bg-card: #FFFFFF;
+      --bg-tray: #F4F4F4;
+      --bg-option-hover: #F9F9F9;
+      --ink: #0D0D0D;
+      --ink-sub: #5D5D5D;
+      --ink-muted: #757575;
+      --line: #E5E5E5;
+      --line-strong: #CCCCCC;
+      --accent: #0D0D0D;
+      --accent-ink: #FFFFFF;
+      --lock-ink: #0D0D0D;
+      --lock-bg: #F4F4F4;
+      --lock-edge: #0D0D0D;
+      --run-ink: #166534;
+      --run-bg: #DCFCE7;
+      --run-edge: #86EFAC;
+      --signal: #0D0D0D;
+      --signal-bg: #F4F4F4;
+      --signal-edge: #0D0D0D;
+      --rec-border: #0D0D0D;
+      --rec-bg: #F4F4F4;
+      --keycap-bg: #FFFFFF;
+      --keycap-ink: #0D0D0D;
+      --keycap-border: #D1D1D1;
+      --keycap-rec-bg: #0D0D0D;
+      --keycap-rec-ink: #FFFFFF;
+      --keycap-rec-border: #0D0D0D;
+      --card-top-accent: #0D0D0D;
+    }
+
+    :root[data-theme="gemini"],
+    [data-theme="gemini"] {
+      --bg-paper: #FFFFFF;
+      --bg-card: #FFFFFF;
+      --bg-tray: #F0F4F9;
+      --bg-option-hover: #F8FAFD;
+      --ink: #1F1F1F;
+      --ink-sub: #444746;
+      --ink-muted: #5F6368;
+      --line: #DCE3EE;
+      --line-strong: #A8C7FA;
+      --accent: #0B57D0;
+      --accent-ink: #FFFFFF;
+      --lock-ink: #0B57D0;
+      --lock-bg: #D3E3FD;
+      --lock-edge: #0B57D0;
+      --run-ink: #146C2E;
+      --run-bg: #E6F4EA;
+      --run-edge: #81C995;
+      --signal: #0B57D0;
+      --signal-bg: #D3E3FD;
+      --signal-edge: #0B57D0;
+      --rec-border: #0B57D0;
+      --rec-bg: #D3E3FD;
+      --keycap-bg: #FFFFFF;
+      --keycap-ink: #1F1F1F;
+      --keycap-border: #C4C7C5;
+      --keycap-rec-bg: #0B57D0;
+      --keycap-rec-ink: #FFFFFF;
+      --keycap-rec-border: #0B57D0;
+      --card-top-accent: #0B57D0;
     }
 
     * { box-sizing: border-box; }
@@ -59,6 +201,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
       font-family: var(--sans);
       font-size: 14px;
       line-height: 1.45;
+      transition: background-color 140ms ease, color 140ms ease;
     }
 
     .card {
@@ -66,17 +209,19 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
       margin: 0 auto;
       background: var(--bg-card);
       border: 1px solid var(--line);
-      border-top: 3px solid var(--ink);
-      border-radius: 10px;
+      border-top: 3px solid var(--card-top-accent);
+      border-radius: 12px;
       box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
       overflow: hidden;
+      transition: border-color 140ms ease, background-color 140ms ease;
     }
 
     .card-head {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
       padding: 10px 14px;
       background: var(--bg-tray);
       border-bottom: 1px solid var(--line);
@@ -88,6 +233,66 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
       align-items: center;
       gap: 8px;
       min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .head-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .host-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .host-badge svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    .host-switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--bg-card);
+    }
+
+    .host-switcher[hidden] {
+      display: none;
+    }
+
+    .host-pill {
+      border: 0;
+      background: transparent;
+      color: var(--ink-sub);
+      font-family: var(--sans);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+
+    .host-pill:hover {
+      color: var(--ink);
+    }
+
+    .host-pill.is-active {
+      background: var(--accent);
+      color: var(--accent-ink);
     }
 
     .mono {
@@ -125,7 +330,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
 
     .stage-pill.is-standby {
       border-color: var(--line-strong);
-      background: #ffffff;
+      background: var(--bg-card);
       color: var(--ink-sub);
     }
 
@@ -165,7 +370,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
       position: absolute;
       left: 0;
       top: 0;
-      color: var(--ink-muted);
+      color: var(--accent);
     }
 
     .precedent-banner {
@@ -174,7 +379,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
       background: var(--signal-bg);
       border: 1px solid var(--signal-edge);
       font-size: 12px;
-      color: #1e3a8a;
+      color: var(--ink);
     }
 
     .options {
@@ -193,15 +398,15 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
       padding: 10px 12px;
       border-radius: 8px;
       border: 1px solid var(--line);
-      background: #ffffff;
+      background: var(--bg-card);
       color: var(--ink);
       cursor: pointer;
       transition: border-color 120ms ease, background-color 120ms ease, transform 80ms ease;
     }
 
     .option-btn:hover:not(:disabled) {
-      border-color: var(--ink);
-      background: #f8fafc;
+      border-color: var(--accent);
+      background: var(--bg-option-hover);
     }
 
     .option-btn:active:not(:disabled) {
@@ -209,8 +414,8 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
     }
 
     .option-btn.is-recommended {
-      border-color: var(--signal-edge);
-      background: var(--signal-bg);
+      border-color: var(--rec-border);
+      background: var(--rec-bg);
     }
 
     .option-btn.is-selected {
@@ -220,7 +425,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
 
     .option-btn:disabled {
       cursor: default;
-      opacity: 0.78;
+      opacity: 0.82;
     }
 
     .option-left {
@@ -237,13 +442,20 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
       width: 22px;
       height: 22px;
       border-radius: 5px;
-      border: 1px solid var(--line-strong);
-      background: #ffffff;
+      border: 1px solid var(--keycap-border);
+      background: var(--keycap-bg);
+      color: var(--keycap-ink);
       font-family: var(--mono);
       font-size: 11px;
       font-weight: 700;
       flex-shrink: 0;
       margin-top: 1px;
+    }
+
+    .option-btn.is-recommended .keycap {
+      background: var(--keycap-rec-bg);
+      color: var(--keycap-rec-ink);
+      border-color: var(--keycap-rec-border);
     }
 
     .option-title {
@@ -258,10 +470,17 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
     .badge-rec {
       font-family: var(--mono);
       font-size: 10px;
+      font-weight: 600;
       padding: 1px 6px;
       border-radius: 999px;
-      background: var(--signal);
-      color: #ffffff;
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    [data-theme="gemini"] .badge-rec {
+      background: #D3E3FD;
+      color: #0B57D0;
+      border: 1px solid #0B57D0;
     }
 
     .badge-rev {
@@ -288,6 +507,11 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
       align-self: center;
     }
 
+    .option-btn.is-recommended .option-cta {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
     .clarify-box {
       border-top: 1px solid var(--line);
       padding-top: 10px;
@@ -312,17 +536,18 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
       font-size: 12px;
       cursor: pointer;
       font-family: var(--sans);
+      transition: border-color 120ms ease, background-color 120ms ease;
     }
 
     .chip-btn:hover, .tool-btn:hover {
-      border-color: var(--line-strong);
-      background: #e2e8f0;
+      border-color: var(--accent);
+      background: var(--bg-option-hover);
     }
 
     .tool-btn.is-recording {
-      border-color: #dc2626;
-      background: #fee2e2;
-      color: #991b1b;
+      border-color: #DC2626;
+      background: #FEE2E2;
+      color: #991B1B;
     }
 
     .ask-form {
@@ -339,7 +564,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
       font-size: 12.5px;
       font-family: var(--sans);
       color: var(--ink);
-      background: #ffffff;
+      background: var(--bg-card);
     }
 
     .drawer {
@@ -363,12 +588,23 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
     }
 
     .drawer-img {
+      width: 100%;
       max-width: 100%;
-      max-height: 150px;
+      height: auto;
+      max-height: 360px;
+      object-fit: contain;
+      object-position: center;
+      background: var(--bg-card);
       border-radius: 6px;
       border: 1px solid var(--line);
-      margin-top: 6px;
+      margin-top: 8px;
       display: block;
+      cursor: zoom-in;
+    }
+
+    .drawer-img.is-expanded {
+      max-height: none;
+      cursor: zoom-out;
     }
 
     .commit-receipt {
@@ -405,13 +641,21 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
   </style>
 </head>
 <body>
-  <main class="card" id="tldr-lock-card" data-resource-uri="ui://tldr/decision-card">
+  <main class="card" id="tldr-lock-card" data-resource-uri="ui://tldr/decision-card" data-theme="${initialHostTheme}">
     <header class="card-head">
       <div class="head-meta">
-        <span class="mono"><strong>TLDR</strong> · ui://tldr/decision-card</span>
+        <span class="host-badge" id="host-brand-badge"></span>
+        <span class="mono">· ui://tldr/decision-card</span>
         <span class="mono lock-id" id="lock-id-label">standby</span>
       </div>
-      <span class="stage-pill is-standby" id="stage-pill">STANDBY</span>
+      <div class="head-controls">
+        <div class="host-switcher" id="host-switcher" role="group" aria-label="Host theme switcher">
+          <button type="button" class="host-pill" data-host-choice="claude" aria-pressed="false">Claude</button>
+          <button type="button" class="host-pill" data-host-choice="chatgpt" aria-pressed="false">ChatGPT</button>
+          <button type="button" class="host-pill" data-host-choice="gemini" aria-pressed="false">Gemini</button>
+        </div>
+        <span class="stage-pill is-standby" id="stage-pill">STANDBY</span>
+      </div>
     </header>
 
     <section class="card-body">
@@ -425,6 +669,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         <div class="clarify-row" id="chip-row">
           <button type="button" class="tool-btn" id="btn-ptt" title="Hold or click for Push-to-Talk STT (0 B audio retained)">Mic / PTT</button>
           <label for="screenshot-input" class="tool-btn" title="Paste Ctrl+V anywhere or upload screenshot">Ctrl+V / Image</label>
+          <button type="button" class="tool-btn" id="btn-sample-shot" title="Render uncropped themed SVG diagnostic screenshot preview">Sample SVG</button>
           <input type="file" id="screenshot-input" accept="image/png,image/jpeg,image/webp" class="sr-only" />
         </div>
         <form class="ask-form" id="ask-form">
@@ -443,7 +688,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
             <span id="drawer-meta">STAGE: LOCK</span>
           </div>
           <div id="drawer-body"></div>
-          <img id="drawer-preview" class="drawer-img" alt="Pasted screenshot preview" hidden />
+          <img id="drawer-preview" class="drawer-img" alt="Uncropped diagnostic screenshot preview" hidden />
         </div>
       </div>
     </section>
@@ -460,6 +705,54 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
 
       var INITIAL_LOCK = ${initialLockJson};
       var ENABLE_HTTP_FALLBACK = ${httpFallbackFlag};
+      var INITIAL_HOST_THEME = ${initialHostThemeJson};
+
+      // Minimal valid 1x1 PNG (68 bytes) used for zero-byte purged ephemeral Vision transport on sample diagnostic preview.
+      var SAMPLE_PNG_BASE64 =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+      var HOST_PALETTES = {
+        claude: {
+          label: 'Claude',
+          paper: '#FAF9F5',
+          tray: '#F3F1EA',
+          card: '#FFFFFF',
+          border: '#DED9CE',
+          accent: '#C96442',
+          accentSoft: '#FDF3EF',
+          ink: '#1F1E1C',
+          sub: '#5C5852'
+        },
+        chatgpt: {
+          label: 'ChatGPT',
+          paper: '#FFFFFF',
+          tray: '#F4F4F4',
+          card: '#FFFFFF',
+          border: '#E5E5E5',
+          accent: '#0D0D0D',
+          accentSoft: '#F4F4F4',
+          ink: '#0D0D0D',
+          sub: '#5D5D5D'
+        },
+        gemini: {
+          label: 'Gemini',
+          paper: '#FFFFFF',
+          tray: '#F0F4F9',
+          card: '#FFFFFF',
+          border: '#DCE3EE',
+          accent: '#0B57D0',
+          accentSoft: '#D3E3FD',
+          ink: '#1F1F1F',
+          sub: '#444746'
+        }
+      };
+
+      var HOST_ICONS = {
+        claude: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5v19M4.2 7l15.6 10M19.8 7L4.2 17" stroke="#C96442" stroke-width="2.4" stroke-linecap="round"/></svg>',
+        chatgpt: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="#0D0D0D" stroke-width="2"/><path d="M8.5 12a3.5 3.5 0 0 1 7 0 3.5 3.5 0 0 1-7 0Z" stroke="#0D0D0D" stroke-width="1.8"/></svg>',
+        gemini: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5C12.9 8.1 15.9 11.1 21.5 12c-5.6.9-8.6 3.9-9.5 9.5-.9-5.6-3.9-8.6-9.5-9.5 5.6-.9 8.6-3.9 9.5-9.5Z" fill="#0B57D0"/></svg>',
+        auto: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" fill="#151A24"/><path d="M7.5 8.5h9M12 8.5v7.5" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/></svg>'
+      };
 
       var state = {
         lock: INITIAL_LOCK,
@@ -470,10 +763,15 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         mediaRecorder: null,
         mediaStream: null,
         chunks: [],
-        lastAttachmentSha256: undefined
+        lastAttachmentSha256: undefined,
+        hostTheme: INITIAL_HOST_THEME || 'auto',
+        lastPreviewIsDiagnosticSvg: false
       };
 
       var els = {
+        card: document.getElementById('tldr-lock-card'),
+        hostBrandBadge: document.getElementById('host-brand-badge'),
+        hostSwitcher: document.getElementById('host-switcher'),
         lockIdLabel: document.getElementById('lock-id-label'),
         stagePill: document.getElementById('stage-pill'),
         title: document.getElementById('card-title'),
@@ -483,6 +781,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         receipt: document.getElementById('commit-receipt'),
         chipRow: document.getElementById('chip-row'),
         btnPtt: document.getElementById('btn-ptt'),
+        btnSampleShot: document.getElementById('btn-sample-shot'),
         fileInput: document.getElementById('screenshot-input'),
         askForm: document.getElementById('ask-form'),
         askInput: document.getElementById('ask-input'),
@@ -498,6 +797,183 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         var id = 'tldr-ui-' + state.rpcSeq;
         state.rpcSeq += 1;
         return id;
+      }
+
+      function escapeXml(raw) {
+        return String(raw == null ? '' : raw)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function truncateLabel(raw, maxLen) {
+        var text = String(raw == null ? '' : raw);
+        return text.length > maxLen ? text.slice(0, maxLen - 1) + '…' : text;
+      }
+
+      function normalizeHostName(raw) {
+        if (!raw || typeof raw !== 'string') return null;
+        var lower = raw.trim().toLowerCase();
+        if (!lower) return null;
+        if (lower === 'claude' || lower.indexOf('claude') !== -1 || lower.indexOf('anthropic') !== -1) {
+          return 'claude';
+        }
+        if (lower === 'chatgpt' || lower.indexOf('chatgpt') !== -1 || lower.indexOf('openai') !== -1) {
+          return 'chatgpt';
+        }
+        if (
+          lower === 'gemini' ||
+          lower.indexOf('gemini') !== -1 ||
+          lower.indexOf('google') !== -1 ||
+          lower.indexOf('antigravity') !== -1
+        ) {
+          return 'gemini';
+        }
+        if (lower === 'auto') return 'auto';
+        return null;
+      }
+
+      function detectHostFromPayload(payload) {
+        if (!payload || typeof payload !== 'object') return null;
+        var hc = payload.hostContext && typeof payload.hostContext === 'object' ? payload.hostContext : null;
+        var candidates = [
+          payload.hostTheme,
+          payload.host,
+          payload.theme,
+          payload.hostName,
+          payload.platform,
+          payload.hostInfo && payload.hostInfo.name,
+          payload.clientInfo && payload.clientInfo.name,
+          hc && hc.hostTheme,
+          hc && hc.host,
+          hc && hc.theme,
+          hc && hc.platform,
+          hc && hc.clientName,
+          hc && hc.hostInfo && hc.hostInfo.name,
+          hc && hc.clientInfo && hc.clientInfo.name
+        ];
+        for (var i = 0; i < candidates.length; i += 1) {
+          var detected = normalizeHostName(candidates[i]);
+          if (detected && detected !== 'auto') return detected;
+        }
+        return null;
+      }
+
+      function applyHostStyles(payload) {
+        var hc = payload && payload.hostContext && typeof payload.hostContext === 'object'
+          ? payload.hostContext
+          : payload;
+        var vars = hc && hc.styles && hc.styles.variables && typeof hc.styles.variables === 'object'
+          ? hc.styles.variables
+          : null;
+        if (!vars) return;
+        var keys = Object.keys(vars);
+        for (var i = 0; i < keys.length; i += 1) {
+          var k = keys[i];
+          if (k.indexOf('--') === 0 && typeof vars[k] === 'string') {
+            document.documentElement.style.setProperty(k, vars[k]);
+          }
+        }
+      }
+
+      function getPaletteKey(theme) {
+        if (theme === 'chatgpt' || theme === 'gemini' || theme === 'claude') {
+          return theme;
+        }
+        return 'claude';
+      }
+
+      function buildDiagnosticSvgDataUrl(theme, lock) {
+        var paletteKey = getPaletteKey(theme);
+        var p = HOST_PALETTES[paletteKey];
+        var titleText = lock && lock.brief ? lock.brief.title : 'Standby Lock Diagnostic Preview';
+        var lockIdText = lock && lock.lockId ? lock.lockId : 'standby-preview';
+        var options = lock && lock.brief && Array.isArray(lock.brief.options) ? lock.brief.options : [];
+        var recOpt = null;
+        for (var i = 0; i < options.length; i += 1) {
+          if (options[i].recommended) {
+            recOpt = options[i];
+            break;
+          }
+        }
+        if (!recOpt && options.length > 0) recOpt = options[0];
+        var recLine = recOpt
+          ? 'Recommended [' + recOpt.id + ']: ' + truncateLabel(recOpt.label, 52)
+          : 'Awaiting structured options · 0 leaks to main agent';
+        var line1 = lock && lock.brief && lock.brief.lines && lock.brief.lines[0]
+          ? truncateLabel(lock.brief.lines[0], 68)
+          : 'Ephemeral diagnostic snapshot bounded to active lock card.';
+
+        var svg =
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 340" width="640" height="340" preserveAspectRatio="xMidYMid meet">' +
+          '<rect width="640" height="340" rx="12" fill="' + p.paper + '"/>' +
+          '<rect x="1" y="1" width="638" height="338" rx="11" fill="none" stroke="' + p.border + '" stroke-width="2"/>' +
+          '<rect x="1" y="1" width="638" height="44" rx="11" fill="' + p.tray + '"/>' +
+          '<rect x="1" y="34" width="638" height="11" fill="' + p.tray + '"/>' +
+          '<line x1="1" y1="45" x2="639" y2="45" stroke="' + p.border + '" stroke-width="1"/>' +
+          '<circle cx="24" cy="23" r="6" fill="' + p.accent + '"/>' +
+          '<text x="40" y="27" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="' + p.ink + '">' +
+          escapeXml(p.label + ' Host · Vision Diagnostic · ' + lockIdText) +
+          '</text>' +
+          '<rect x="492" y="12" width="130" height="22" rx="11" fill="' + p.accentSoft + '" stroke="' + p.accent + '" stroke-width="1"/>' +
+          '<text x="557" y="27" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="' + p.accent + '">0 B STORED</text>' +
+          '<rect x="20" y="64" width="600" height="254" rx="10" fill="' + p.card + '" stroke="' + p.border + '" stroke-width="1.5"/>' +
+          '<text x="38" y="96" font-family="system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" fill="' + p.ink + '">' +
+          escapeXml(truncateLabel(titleText, 54)) +
+          '</text>' +
+          '<text x="38" y="122" font-family="system-ui, -apple-system, sans-serif" font-size="13" fill="' + p.sub + '">' +
+          escapeXml(line1) +
+          '</text>' +
+          '<rect x="38" y="144" width="564" height="58" rx="8" fill="' + p.accentSoft + '" stroke="' + p.accent + '" stroke-width="1.5"/>' +
+          '<text x="54" y="168" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="' + p.accent + '">EPHEMERAL VISION CHECK · UNCROP 640×340</text>' +
+          '<text x="54" y="189" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="' + p.ink + '">' +
+          escapeXml(recLine) +
+          '</text>' +
+          '<rect x="38" y="218" width="274" height="78" rx="8" fill="' + p.tray + '" stroke="' + p.border + '" stroke-width="1"/>' +
+          '<text x="54" y="244" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="' + p.sub + '">STAGE BOUNDARY</text>' +
+          '<text x="54" y="266" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="' + p.ink + '">LOCK active · 0 main-agent leaks</text>' +
+          '<text x="54" y="284" font-family="ui-monospace, monospace" font-size="11" fill="' + p.sub + '">Bytes zero-filled in finally {}</text>' +
+          '<rect x="328" y="218" width="274" height="78" rx="8" fill="' + p.tray + '" stroke="' + p.border + '" stroke-width="1"/>' +
+          '<text x="344" y="244" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="' + p.sub + '">ACTIVE PALETTE</text>' +
+          '<text x="344" y="266" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="' + p.ink + '">' +
+          escapeXml(p.label + ' (' + p.accent + ')') +
+          '</text>' +
+          '<text x="344" y="284" font-family="ui-monospace, monospace" font-size="11" fill="' + p.sub + '">Paper ' + p.paper + ' · Tray ' + p.tray + '</text>' +
+          '</svg>';
+
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      }
+
+      function applyHostTheme(theme) {
+        var resolved = normalizeHostName(theme) || 'auto';
+        state.hostTheme = resolved;
+        document.documentElement.setAttribute('data-theme', resolved);
+        if (els.card) {
+          els.card.setAttribute('data-theme', resolved);
+        }
+
+        var badgeLabel = resolved === 'auto' ? 'TLDR' : HOST_PALETTES[resolved].label;
+        var badgeIcon = HOST_ICONS[resolved] || HOST_ICONS.auto;
+        if (els.hostBrandBadge) {
+          els.hostBrandBadge.innerHTML = badgeIcon + '<span>' + escapeXml(badgeLabel) + '</span>';
+        }
+
+        if (els.hostSwitcher) {
+          var pills = els.hostSwitcher.querySelectorAll('.host-pill');
+          pills.forEach(function (btn) {
+            var choice = btn.getAttribute('data-host-choice');
+            var active = choice === resolved;
+            btn.classList.toggle('is-active', active);
+            btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          });
+          els.hostSwitcher.hidden = window.parent !== window;
+        }
+
+        if (state.lastPreviewIsDiagnosticSvg && els.drawerPreview && !els.drawerPreview.hidden) {
+          els.drawerPreview.src = buildDiagnosticSvgDataUrl(state.hostTheme, state.lock);
+        }
       }
 
       function bytesToBase64(uint8) {
@@ -558,6 +1034,11 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         if (!data || typeof data !== 'object') return;
 
         if (data.method === 'ui/initialize' && data.id !== undefined) {
+          var detectedOnInit = detectHostFromPayload(data.params);
+          applyHostStyles(data.params);
+          if (detectedOnInit) {
+            applyHostTheme(detectedOnInit);
+          }
           try {
             window.parent.postMessage({
               jsonrpc: '2.0',
@@ -568,6 +1049,19 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
               }
             }, '*');
           } catch (_) {}
+          return;
+        }
+
+        if (
+          data.method === 'ui/notifications/host-context-changed' ||
+          data.method === 'ui/host-context' ||
+          data.method === 'hostContext'
+        ) {
+          var detectedCtx = detectHostFromPayload(data.params);
+          applyHostStyles(data.params);
+          if (detectedCtx) {
+            applyHostTheme(detectedCtx);
+          }
           return;
         }
 
@@ -591,6 +1085,11 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
           if (data.error) {
             waiter.reject(new Error(data.error.message || 'MCP tool error'));
           } else {
+            if (data.result && data.result.hostContext) {
+              var ctxTheme = detectHostFromPayload(data.result);
+              applyHostStyles(data.result);
+              if (ctxTheme) applyHostTheme(ctxTheme);
+            }
             waiter.resolve(extractToolData(data.result));
           }
         }
@@ -601,11 +1100,12 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         handleRpcMessage(event.data);
       });
 
-      function showDrawer(title, meta, text, previewUrl) {
+      function showDrawer(title, meta, text, previewUrl, isDiagnosticSvg) {
         els.drawer.hidden = false;
         els.drawerTitle.textContent = title;
         els.drawerMeta.textContent = meta;
         els.drawerBody.textContent = text;
+        state.lastPreviewIsDiagnosticSvg = Boolean(isDiagnosticSvg);
         if (previewUrl) {
           els.drawerPreview.src = previewUrl;
           els.drawerPreview.hidden = false;
@@ -632,7 +1132,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
             render();
           })
           .catch(function (err) {
-            showDrawer('COMMIT ERROR', 'STAGE: LOCK', err.message || 'Failed to commit decision');
+            showDrawer('COMMIT ERROR', 'STAGE: LOCK', err.message || 'Failed to commit decision', null, false);
           });
       }
 
@@ -662,11 +1162,12 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
               'IN-CARD ' + mode.toUpperCase() + ' CLARIFICATION · 0 LEAKS',
               'STAGE: ' + ((res && res.stage) || 'LOCK') + shaInfo,
               (res && (res.visionAnswer || res.answer)) || 'Clarification answered inside lock card.',
-              extra && extra.previewUrl ? extra.previewUrl : null
+              extra && extra.previewUrl ? extra.previewUrl : null,
+              Boolean(extra && extra.isDiagnosticSvg)
             );
           })
           .catch(function (err) {
-            showDrawer('INQUIRY ERROR', 'STAGE: LOCK', err.message || 'Clarification failed');
+            showDrawer('INQUIRY ERROR', 'STAGE: LOCK', err.message || 'Clarification failed', null, false);
           });
       }
 
@@ -681,8 +1182,29 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
           askInLock('vision', els.askInput.value.trim() || 'Inspect pasted screenshot', {
             base64Image: b64,
             imageMimeType: mimeType,
-            previewUrl: previewUrl
+            previewUrl: previewUrl,
+            isDiagnosticSvg: false
           });
+        });
+      }
+
+      function triggerDiagnosticSvgPreview() {
+        var svgUrl = buildDiagnosticSvgDataUrl(state.hostTheme, state.lock);
+        if (!state.lock || state.committed) {
+          showDrawer(
+            'IN-CARD VISION DIAGNOSTIC · 0 LEAKS',
+            'STAGE: STANDBY · UNCROP SVG',
+            'Themed SVG diagnostic preview rendered cleanly with object-fit: contain.',
+            svgUrl,
+            true
+          );
+          return;
+        }
+        askInLock('vision', els.askInput.value.trim() || 'Inspect diagnostic SVG preview', {
+          base64Image: SAMPLE_PNG_BASE64,
+          imageMimeType: 'image/png',
+          previewUrl: svgUrl,
+          isDiagnosticSvg: true
         });
       }
 
@@ -881,6 +1403,25 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         }
       }
 
+      if (els.hostSwitcher) {
+        els.hostSwitcher.addEventListener('click', function (e) {
+          var target = e.target && e.target.closest ? e.target.closest('[data-host-choice]') : null;
+          if (!target) return;
+          var choice = target.getAttribute('data-host-choice');
+          if (choice) applyHostTheme(choice);
+        });
+      }
+
+      if (els.drawerPreview) {
+        els.drawerPreview.addEventListener('click', function () {
+          els.drawerPreview.classList.toggle('is-expanded');
+        });
+      }
+
+      if (els.btnSampleShot) {
+        els.btnSampleShot.addEventListener('click', triggerDiagnosticSvgPreview);
+      }
+
       els.btnPtt.addEventListener('click', togglePushToTalk);
 
       els.fileInput.addEventListener('change', function (e) {
@@ -921,6 +1462,17 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         }
       });
 
+      if (state.hostTheme === 'auto' && typeof window.location !== 'undefined' && window.location.search) {
+        try {
+          var qs = new URLSearchParams(window.location.search);
+          var urlHost = normalizeHostName(qs.get('host') || qs.get('hostTheme'));
+          if (urlHost && urlHost !== 'auto') {
+            state.hostTheme = urlHost;
+          }
+        } catch (_) {}
+      }
+
+      applyHostTheme(state.hostTheme);
       render();
 
       if (window.parent !== window) {

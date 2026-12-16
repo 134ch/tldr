@@ -10,21 +10,24 @@ export const CLI_COMMANDS: readonly CliCommandDefinition[] = [
   {
     name: 'init',
     summary: 'Initialize local TLDR workspace config and SQLite Decision Ledger.',
-    flags: ['--workspace', '--region', '--dir', '--db', '--json']
+    flags: ['--workspace', '--region', '--dir', '--db', '--relay', '--api-key', '--json']
   },
   {
     name: 'connect',
-    summary: 'Connect workspace channels (MCP, CLI, Slack, Discord, Telegram, GitHub PR, GitLab MR).',
-    flags: ['--workspace', '--region', '--channels', '--dir', '--json']
+    summary:
+      'Connect workspace channels or Open-Core Cloud Relay (MCP, CLI, Slack, Discord, Telegram, GitHub PR, GitLab MR).',
+    flags: ['--workspace', '--relay', '--api-key', '--region', '--channels', '--dir', '--json']
   },
   {
     name: 'trim',
-    summary: 'Distill verbose proposal prose into a 3-line DecisionBrief with options and chips.',
-    flags: ['--stdin', '--title', '--decision-id', '--json']
+    summary:
+      'Distill verbose proposal prose into a 3-line DecisionBrief with options and chips (local or via Cloud Relay).',
+    flags: ['--stdin', '--title', '--decision-id', '--workspace', '--relay', '--api-key', '--json']
   },
   {
     name: 'lock',
-    summary: 'Trim proposal text and lock terminal execution on a single tri-modal decision.',
+    summary:
+      'Trim proposal text and lock terminal execution on a single tri-modal decision (local SQLite or via Cloud Relay).',
     flags: [
       '--stdin',
       '--choose',
@@ -38,13 +41,16 @@ export const CLI_COMMANDS: readonly CliCommandDefinition[] = [
       '--channel',
       '--db',
       '--workspace',
+      '--relay',
+      '--api-key',
       '--json'
     ]
   },
   {
     name: 'ledger',
-    summary: 'Query, list, export, or GDPR-erase committed decisions in SQLite Decision Ledger.',
-    flags: ['--query', '--workspace', '--threshold', '--db', '--json']
+    summary:
+      'Query, list, export, or GDPR-erase committed decisions in SQLite Decision Ledger or Cloud Relay.',
+    flags: ['--query', '--workspace', '--threshold', '--db', '--relay', '--api-key', '--json']
   },
   {
     name: 'mcp',
@@ -55,9 +61,11 @@ export const CLI_COMMANDS: readonly CliCommandDefinition[] = [
 
 export {
   buildMcpConfigSnippets,
+  normalizeRelayBaseUrl,
   parseCliArgs,
   runCli,
   type CliIo,
+  type McpConfigSnippets,
   type ParsedCliArgs,
   type TldrConfig
 } from './cli.ts';

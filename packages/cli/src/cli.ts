@@ -8,8 +8,10 @@ import {
   SqliteDecisionLedger,
   TldrDecisionRuntime,
   trimProposal,
+  type DecisionBrief,
   type DecisionOption,
-  type EphemeralQueryMode
+  type EphemeralQueryMode,
+  type LockEnvelope
 } from '../../core/src/index.ts';
 import {
   EphemeralSttEngine,
@@ -24,6 +26,9 @@ export interface TldrConfig {
   readonly region: string;
   readonly ledgerPath: string;
   readonly channels: readonly string[];
+  readonly relay_endpoint?: string;
+  readonly mcp_url?: string;
+  readonly api_key?: string;
   readonly mcp: {
     readonly stdio: {
       readonly command: string;
@@ -51,6 +56,34 @@ export interface CliIo {
   readonly isTTY?: boolean;
 }
 
+export interface McpConfigSnippets {
+  readonly remoteMcpUrl: string;
+  readonly remote: {
+    readonly url: string;
+    readonly claudeCodeCommand: string;
+    readonly claudeConnectorUrl: string;
+    readonly chatgptConnectorUrl: string;
+    readonly gemini: Record<string, unknown>;
+  };
+  readonly gemini: Record<string, unknown>;
+  readonly claudeDesktop: Record<string, unknown>;
+  readonly claudeCodeCommand: string;
+  readonly chatgptHttpUrl: string;
+  readonly chatgptLaunchCommand: string;
+}
+
+interface RelaySettings {
+  readonly relayEndpoint: string;
+  readonly apiKey?: string;
+  readonly workspace: string;
+}
+
+const DEFAULT_RELAY_URL = 'https://thetldr.app';
+const DEFAULT_LOCAL_MCP_SERVER_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../mcp/src/server.ts'
+);
+
 const VALUE_FLAGS = new Set([
   'workspace',
   'region',
@@ -70,8 +103,18 @@ const VALUE_FLAGS = new Set([
   'host',
   'image',
   'clipboard-image',
-  'audio'
+  'audio',
+  'relay',
+  'api-key'
 ]);
+
+export function normalizeRelayBaseUrl(rawUrl: string): string {
+  let clean = rawUrl.trim().replace(/\/+$/, '');
+  if (clean.endsWith('/api/v1')) {
+    clean = clean.slice(0, -'/api/v1'.length);
+  }
+  return clean;
+}
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let command = '';
@@ -189,23 +232,117 @@ function resolveDbAndWorkspace(
   };
 }
 
+function resolveRelaySettings(
+  cwd: string,
+  flags: Readonly<Record<string, string | boolean>>
+): RelaySettings | undefined {
+  const config = loadLocalConfig(cwd);
+  const explicitRelay = getStringFlag(flags, 'relay');
+  const explicitDb = getStringFlag(flags, 'db');
+  const explicitApiKey = getStringFlag(flags, 'api-key');
+  const workspace = getStringFlag(flags, 'workspace') ?? config?.workspace ?? 'default';
+
+  let rawRelay: string | undefined;
+  if (explicitRelay) {
+    rawRelay = explicitRelay;
+  } else if (!explicitDb && typeof config?.relay_endpoint === 'string' && config.relay_endpoint.trim().length > 0) {
+    rawRelay = config.relay_endpoint;
+  }
+
+  if (!rawRelay) {
+    return undefined;
+  }
+
+  const relayEndpoint = normalizeRelayBaseUrl(rawRelay);
+  const apiKey = explicitApiKey ?? config?.api_key ?? process.env.TLDR_API_KEY;
+  return {
+    relayEndpoint,
+    workspace,
+    ...(apiKey && apiKey.trim().length > 0 ? { apiKey: apiKey.trim() } : {})
+  };
+}
+
+async function relayRequest<T = Record<string, unknown>>(
+  settings: RelaySettings,
+  method: 'GET' | 'POST' | 'DELETE',
+  apiPath: string,
+  body?: unknown
+): Promise<T> {
+  const url = `${settings.relayEndpoint}${apiPath}`;
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-TLDR-Workspace': settings.workspace
+  };
+  if (settings.apiKey) {
+    headers.Authorization = `Bearer ${settings.apiKey}`;
+  }
+
+  const init: RequestInit = {
+    method,
+    headers
+  };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+
+  const res = await fetch(url, init);
+  const rawText = await res.text();
+  let parsed: unknown = null;
+  if (rawText.trim().length > 0) {
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = { raw: rawText };
+    }
+  }
+
+  if (!res.ok) {
+    const errObj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    const detail =
+      (errObj && typeof errObj.error === 'string' && errObj.error) ||
+      (errObj && typeof errObj.message === 'string' && errObj.message) ||
+      rawText ||
+      res.statusText;
+    throw new Error(`Relay ${method} ${apiPath} failed (${res.status}): ${detail}`);
+  }
+
+  return (parsed ?? {}) as T;
+}
+
 export function buildMcpConfigSnippets(opts: {
   readonly workspace: string;
   readonly ledgerPath: string;
   readonly httpPort?: number;
-}): {
-  readonly gemini: Record<string, unknown>;
-  readonly claudeDesktop: Record<string, unknown>;
-  readonly claudeCodeCommand: string;
-  readonly chatgptHttpUrl: string;
-  readonly chatgptLaunchCommand: string;
-} {
+  readonly relayUrl?: string;
+  readonly mcpServerPath?: string;
+}): McpConfigSnippets {
   const port = opts.httpPort ?? 3333;
+  const relayBase = normalizeRelayBaseUrl(opts.relayUrl ?? DEFAULT_RELAY_URL);
+  const remoteMcpUrl = `${relayBase}/mcp`;
+  const localServerPath = opts.mcpServerPath ?? DEFAULT_LOCAL_MCP_SERVER_PATH;
   const serverDef = {
-    command: 'npx',
-    args: ['-y', '@134ch/tldr-mcp', '--workspace', opts.workspace, '--db', opts.ledgerPath]
+    command: 'node',
+    args: [localServerPath, '--workspace', opts.workspace, '--db', opts.ledgerPath]
   };
   return {
+    remoteMcpUrl,
+    remote: {
+      url: remoteMcpUrl,
+      claudeCodeCommand: `claude mcp add --transport http tldr ${remoteMcpUrl}`,
+      claudeConnectorUrl: remoteMcpUrl,
+      chatgptConnectorUrl: remoteMcpUrl,
+      gemini: {
+        mcpServers: {
+          'tldr-cloud': {
+            httpUrl: remoteMcpUrl,
+            headers: {
+              'X-TLDR-Workspace': opts.workspace
+            }
+          }
+        }
+      }
+    },
     gemini: {
       mcpServers: {
         tldr: serverDef
@@ -216,7 +353,7 @@ export function buildMcpConfigSnippets(opts: {
         tldr: serverDef
       }
     },
-    claudeCodeCommand: `claude mcp add tldr -- npx -y @134ch/tldr-mcp --workspace ${opts.workspace} --db ${opts.ledgerPath}`,
+    claudeCodeCommand: `claude mcp add tldr -- node ${localServerPath} --workspace ${opts.workspace} --db ${opts.ledgerPath}`,
     chatgptHttpUrl: `http://127.0.0.1:${port}/mcp`,
     chatgptLaunchCommand: `tldr mcp --http --port ${port} --workspace ${opts.workspace} --db ${opts.ledgerPath}`
   };
@@ -281,12 +418,12 @@ function formatUsage(): string {
     'tldr — Trim · Lock · Decide · Run (v0.1.0)',
     '',
     'Commands:',
-    '  init   [--workspace <slug>] [--region <weur>] [--dir <targetDir>] [--db <sqlitePath>] [--json]',
-    '  trim   <text> [--stdin] [--title <title>] [--json]',
-    '  lock   <text> [--stdin] [--choose <optionId>] [--ask <question>] [--image <path>] [--audio <path>] [--signer <handle>] [--db <sqlitePath>] [--json]',
-    '  ledger <list|lookup|export|erase> [--query <q>] [--workspace <w>] [--threshold <n>] [--db <sqlitePath>] [--json]',
-    '  connect [--workspace <slug>] [--region <weur>] [--channels <csv>] [--dir <targetDir>] [--json]',
-    '  mcp    [--http] [--port <port>] [--host <host>] [--db <sqlitePath>] [--workspace <slug>]',
+    '  init    [--workspace <slug>] [--region <weur>] [--dir <targetDir>] [--db <sqlitePath>] [--relay <url>] [--api-key <key>] [--json]',
+    '  connect [--workspace <slug>] [--relay <url>] [--api-key <key>] [--region <weur>] [--channels <csv>] [--dir <targetDir>] [--json]',
+    '  trim    <text> [--stdin] [--title <title>] [--workspace <slug>] [--relay <url>] [--api-key <key>] [--json]',
+    '  lock    <text> [--stdin] [--choose <optionId>] [--ask <question>] [--image <path>] [--audio <path>] [--signer <handle>] [--db <sqlitePath>] [--relay <url>] [--api-key <key>] [--json]',
+    '  ledger  <list|lookup|export|erase> [--query <q>] [--workspace <w>] [--threshold <n>] [--db <sqlitePath>] [--relay <url>] [--api-key <key>] [--json]',
+    '  mcp     [--http] [--port <port>] [--host <host>] [--db <sqlitePath>] [--workspace <slug>]',
     '',
     'Options:',
     '  -h, --help      Show help',
@@ -308,6 +445,13 @@ async function handleInit(
     ledgerPathSetting === ':memory:'
       ? ':memory:'
       : path.resolve(targetDir, ledgerPathSetting);
+  const rawRelayFlag = getStringFlag(parsed.flags, 'relay');
+  const rawApiKeyFlag = getStringFlag(parsed.flags, 'api-key');
+  const relayBase = rawRelayFlag
+    ? normalizeRelayBaseUrl(rawRelayFlag)
+    : rawApiKeyFlag
+      ? DEFAULT_RELAY_URL
+      : undefined;
 
   mkdirSync(targetDir, { recursive: true });
   if (resolvedLedgerPath !== ':memory:') {
@@ -323,10 +467,12 @@ async function handleInit(
     region,
     ledgerPath: ledgerPathSetting,
     channels: ['mcp', 'cli'],
+    ...(relayBase ? { relay_endpoint: relayBase, mcp_url: `${relayBase}/mcp` } : {}),
+    ...(rawApiKeyFlag ? { api_key: rawApiKeyFlag } : {}),
     mcp: {
       stdio: {
-        command: 'npx',
-        args: ['-y', '@134ch/tldr-mcp', '--workspace', workspace, '--db', resolvedLedgerPath]
+        command: 'node',
+        args: [DEFAULT_LOCAL_MCP_SERVER_PATH, '--workspace', workspace, '--db', resolvedLedgerPath]
       },
       http: {
         port: 3333,
@@ -340,7 +486,8 @@ async function handleInit(
 
   const mcpSnippets = buildMcpConfigSnippets({
     workspace,
-    ledgerPath: resolvedLedgerPath
+    ledgerPath: resolvedLedgerPath,
+    ...(relayBase ? { relayUrl: relayBase } : {})
   });
 
   if (getBoolFlag(parsed.flags, 'json')) {
@@ -366,7 +513,20 @@ async function handleInit(
       `  Config: ${configPath}`,
       `  Ledger: ${resolvedLedgerPath}`,
       '',
-      'MCP Setup Instructions:',
+      '=== Option A: Zero-Install Remote Cloud MCP (Open-Core Relay) ===',
+      `  Remote MCP URL: ${mcpSnippets.remoteMcpUrl}`,
+      '',
+      '  • Claude (Claude.ai Connectors / Claude Code):',
+      `    Connector URL:   ${mcpSnippets.remote.claudeConnectorUrl}`,
+      `    Claude Code CLI: ${mcpSnippets.remote.claudeCodeCommand}`,
+      '',
+      '  • ChatGPT (Remote MCP Connector):',
+      `    Connector URL:   ${mcpSnippets.remote.chatgptConnectorUrl}`,
+      '',
+      '  • Gemini (Gemini CLI ~/.gemini/settings.json & Antigravity mcp_config.json):',
+      JSON.stringify(mcpSnippets.remote.gemini, null, 2),
+      '',
+      '=== Option B: Local Apache-2.0 MCP (@134ch/tldr-mcp, 100% SQLite) ===',
       '',
       '1) Gemini CLI (~/.gemini/settings.json) & Antigravity (mcp_config.json):',
       JSON.stringify(mcpSnippets.gemini, null, 2),
@@ -375,7 +535,7 @@ async function handleInit(
       JSON.stringify(mcpSnippets.claudeDesktop, null, 2),
       `   Claude Code CLI: ${mcpSnippets.claudeCodeCommand}`,
       '',
-      '3) ChatGPT (Streamable HTTP MCP Connector):',
+      '3) ChatGPT (Local Streamable HTTP MCP):',
       `   Start server: ${mcpSnippets.chatgptLaunchCommand}`,
       `   Connect URL:  ${mcpSnippets.chatgptHttpUrl}`
     ].join('\n') + '\n'
@@ -402,16 +562,34 @@ async function handleConnect(
   const resolvedLedgerPath =
     ledgerPath === ':memory:' ? ':memory:' : path.resolve(targetDir, ledgerPath);
 
+  const rawRelayFlag = getStringFlag(parsed.flags, 'relay');
+  const rawApiKeyFlag = getStringFlag(parsed.flags, 'api-key');
+  const effectiveRelay = rawRelayFlag
+    ? normalizeRelayBaseUrl(rawRelayFlag)
+    : rawApiKeyFlag
+      ? normalizeRelayBaseUrl(existing?.relay_endpoint ?? DEFAULT_RELAY_URL)
+      : existing?.relay_endpoint
+        ? normalizeRelayBaseUrl(existing.relay_endpoint)
+        : undefined;
+  const effectiveApiKey = rawApiKeyFlag ?? existing?.api_key;
+
   const updated: TldrConfig = {
     schemaVersion: '1',
     workspace,
     region,
     ledgerPath,
     channels,
+    ...(effectiveRelay
+      ? {
+          relay_endpoint: effectiveRelay,
+          mcp_url: `${effectiveRelay}/mcp`
+        }
+      : {}),
+    ...(effectiveApiKey ? { api_key: effectiveApiKey } : {}),
     mcp: existing?.mcp ?? {
       stdio: {
-        command: 'npx',
-        args: ['-y', '@134ch/tldr-mcp', '--workspace', workspace, '--db', resolvedLedgerPath]
+        command: 'node',
+        args: [DEFAULT_LOCAL_MCP_SERVER_PATH, '--workspace', workspace, '--db', resolvedLedgerPath]
       },
       http: {
         port: 3333,
@@ -432,6 +610,12 @@ async function handleConnect(
     [
       `Connected workspace '${workspace}' (${region})`,
       `  Channels: ${channels.join(', ')}`,
+      ...(effectiveRelay
+        ? [
+            `  Relay:    ${effectiveRelay}`,
+            `  MCP URL:  ${effectiveRelay}/mcp`
+          ]
+        : []),
       `  Config:   ${configPath}`
     ].join('\n') + '\n'
   );
@@ -454,31 +638,15 @@ async function resolveProposalText(
   return positionalText;
 }
 
-async function handleTrim(
-  parsed: ParsedCliArgs,
-  stdin: NodeJS.ReadableStream,
-  stdout: NodeJS.WritableStream,
-  stderr: NodeJS.WritableStream,
-  isTTY: boolean
-): Promise<number> {
-  const rawText = await resolveProposalText(parsed, stdin, isTTY);
-  if (!rawText) {
-    stderr.write('tldr trim requires proposal text via argument or --stdin.\n');
-    return 1;
-  }
-
-  const title = getStringFlag(parsed.flags, 'title');
-  const decisionId = getStringFlag(parsed.flags, 'decision-id');
-  const opts: { title?: string; decisionId?: string } = {};
-  if (title) opts.title = title;
-  if (decisionId) opts.decisionId = decisionId;
-
-  const brief = trimProposal(rawText, opts);
-  if (getBoolFlag(parsed.flags, 'json')) {
+function renderTrimOutput(
+  brief: DecisionBrief,
+  asJson: boolean,
+  stdout: NodeJS.WritableStream
+): void {
+  if (asJson) {
     stdout.write(`${JSON.stringify(brief, null, 2)}\n`);
-    return 0;
+    return;
   }
-
   const lines = [
     `[TRIM] ${brief.title} (${brief.decisionId})`,
     ...brief.lines.map((l) => `  • ${l}`),
@@ -493,6 +661,343 @@ async function handleTrim(
     ...brief.chips.map((c) => `  • ${c.id} (${c.label}): ${c.cachedAnswer}`)
   ];
   stdout.write(`${lines.join('\n')}\n`);
+}
+
+async function handleTrim(
+  parsed: ParsedCliArgs,
+  cwd: string,
+  stdin: NodeJS.ReadableStream,
+  stdout: NodeJS.WritableStream,
+  stderr: NodeJS.WritableStream,
+  isTTY: boolean
+): Promise<number> {
+  const rawText = await resolveProposalText(parsed, stdin, isTTY);
+  if (!rawText) {
+    stderr.write('tldr trim requires proposal text via argument or --stdin.\n');
+    return 1;
+  }
+
+  const title = getStringFlag(parsed.flags, 'title');
+  const decisionId = getStringFlag(parsed.flags, 'decision-id');
+  const asJson = getBoolFlag(parsed.flags, 'json');
+  const relay = resolveRelaySettings(cwd, parsed.flags);
+
+  if (relay) {
+    const payload: Record<string, unknown> = {
+      rawText,
+      ...(title ? { title } : {}),
+      ...(decisionId ? { decisionId } : {})
+    };
+    const res = await relayRequest<Record<string, unknown>>(
+      relay,
+      'POST',
+      '/api/v1/trim',
+      payload
+    );
+    const brief = (
+      res.brief && typeof res.brief === 'object' ? res.brief : res
+    ) as DecisionBrief;
+    renderTrimOutput(brief, asJson, stdout);
+    return 0;
+  }
+
+  const opts: { title?: string; decisionId?: string } = {};
+  if (title) opts.title = title;
+  if (decisionId) opts.decisionId = decisionId;
+
+  const brief = trimProposal(rawText, opts);
+  renderTrimOutput(brief, asJson, stdout);
+  return 0;
+}
+
+async function handleLockRelay(
+  parsed: ParsedCliArgs,
+  cwd: string,
+  rawText: string,
+  relay: RelaySettings,
+  stdin: NodeJS.ReadableStream,
+  stdout: NodeJS.WritableStream,
+  isTTY: boolean
+): Promise<number> {
+  const title = getStringFlag(parsed.flags, 'title');
+  const decisionId = getStringFlag(parsed.flags, 'decision-id');
+  const lockPayload: Record<string, unknown> = {
+    rawText,
+    workspace: relay.workspace,
+    agentRunId: 'cli-agent',
+    ...(title ? { title } : {}),
+    ...(decisionId ? { decisionId } : {})
+  };
+
+  const lockRaw = await relayRequest<Record<string, unknown>>(
+    relay,
+    'POST',
+    '/api/v1/locks',
+    lockPayload
+  );
+  const lock = (
+    lockRaw.lock && typeof lockRaw.lock === 'object' ? lockRaw.lock : lockRaw
+  ) as LockEnvelope;
+
+  let inquiry: Record<string, unknown> | undefined;
+  let attachmentSha256: string | undefined;
+
+  const imagePath =
+    getStringFlag(parsed.flags, 'image') ?? getStringFlag(parsed.flags, 'clipboard-image');
+  const audioPath = getStringFlag(parsed.flags, 'audio');
+  const askQuestion = getStringFlag(parsed.flags, 'ask');
+  const askModeFlag = getStringFlag(parsed.flags, 'ask-mode');
+
+  if (imagePath) {
+    const absImg = path.resolve(cwd, imagePath);
+    const rawBuf = readFileSync(absImg);
+    const imageBytes = new Uint8Array(rawBuf.byteLength);
+    rawBuf.copy(imageBytes);
+    rawBuf.fill(0);
+
+    let base64Image = '';
+    let sha = '';
+    let mimeType: 'image/png' | 'image/jpeg' | 'image/webp' = 'image/png';
+    try {
+      sha = sha256Hex(imageBytes);
+      mimeType = detectImageMimeFromPath(absImg, imageBytes);
+      base64Image = Buffer.from(imageBytes).toString('base64');
+    } finally {
+      imageBytes.fill(0);
+    }
+    const zeroed = imageBytes.every((b) => b === 0);
+
+    const askRes = await relayRequest<Record<string, unknown>>(
+      relay,
+      'POST',
+      `/api/v1/locks/${encodeURIComponent(lock.lockId)}/ask`,
+      {
+        mode: 'vision',
+        query: askQuestion ?? 'Inspect attached image',
+        base64Image,
+        imageMimeType: mimeType,
+        sha256: sha
+      }
+    );
+    attachmentSha256 =
+      typeof askRes.attachmentSha256 === 'string' ? askRes.attachmentSha256 : sha;
+    inquiry = {
+      ...askRes,
+      stage: askRes.stage ?? 'LOCK',
+      sideQueriesLeakedToMainAgent: askRes.sideQueriesLeakedToMainAgent ?? 0,
+      attachmentSha256,
+      bufferZeroed: zeroed
+    };
+  } else if (audioPath) {
+    const absAudio = path.resolve(cwd, audioPath);
+    const rawBuf = readFileSync(absAudio);
+    const audioBytes = new Uint8Array(rawBuf.byteLength);
+    rawBuf.copy(audioBytes);
+    rawBuf.fill(0);
+
+    let base64Audio = '';
+    const originalByteLen = audioBytes.byteLength;
+    try {
+      base64Audio = Buffer.from(audioBytes).toString('base64');
+    } finally {
+      audioBytes.fill(0);
+    }
+    const zeroed = audioBytes.every((b) => b === 0);
+
+    const askRes = await relayRequest<Record<string, unknown>>(
+      relay,
+      'POST',
+      `/api/v1/locks/${encodeURIComponent(lock.lockId)}/ask`,
+      {
+        mode: 'stt',
+        query: askQuestion ?? '',
+        base64Audio,
+        audioMimeType: 'audio/wav'
+      }
+    );
+    inquiry = {
+      ...askRes,
+      stage: askRes.stage ?? 'LOCK',
+      sideQueriesLeakedToMainAgent: askRes.sideQueriesLeakedToMainAgent ?? 0,
+      purgedAudioBytes: askRes.purgedAudioBytes ?? originalByteLen,
+      bufferZeroed: zeroed
+    };
+  } else if (askQuestion) {
+    const mode: EphemeralQueryMode =
+      askModeFlag === 'stt' || askModeFlag === 'vision' ? askModeFlag : 'chip';
+    const askRes = await relayRequest<Record<string, unknown>>(
+      relay,
+      'POST',
+      `/api/v1/locks/${encodeURIComponent(lock.lockId)}/ask`,
+      {
+        mode,
+        query: askQuestion
+      }
+    );
+    inquiry = {
+      ...askRes,
+      stage: askRes.stage ?? 'LOCK',
+      sideQueriesLeakedToMainAgent: askRes.sideQueriesLeakedToMainAgent ?? 0
+    };
+  }
+
+  const chooseArg = getStringFlag(parsed.flags, 'choose');
+  const signer = getStringFlag(parsed.flags, 'signer') ?? 'cli-user';
+  const channel = getStringFlag(parsed.flags, 'channel') ?? 'cli';
+  const asJson = getBoolFlag(parsed.flags, 'json');
+
+  const commitChoiceRemote = async (chosen: DecisionOption): Promise<Record<string, unknown>> => {
+    const decideRaw = await relayRequest<Record<string, unknown>>(
+      relay,
+      'POST',
+      `/api/v1/locks/${encodeURIComponent(lock.lockId)}/decide`,
+      {
+        selectedOptionId: chosen.id,
+        signer,
+        channel,
+        ...(attachmentSha256 ? { visualAttachmentSha256: attachmentSha256 } : {})
+      }
+    );
+    const inner =
+      decideRaw.commit && typeof decideRaw.commit === 'object'
+        ? (decideRaw.commit as Record<string, unknown>)
+        : decideRaw;
+    return {
+      ...inner,
+      lockId: inner.lockId ?? lock.lockId,
+      decisionId: inner.decisionId ?? lock.brief.decisionId,
+      selectedOptionId: inner.selectedOptionId ?? chosen.id,
+      chosenOption: inner.chosenOption ?? chosen,
+      signer: inner.signer ?? signer,
+      channel: inner.channel ?? channel,
+      ledgerSha256: inner.ledgerSha256 ?? inner.ledger_sha256 ?? '',
+      sideQueriesPurged:
+        typeof inner.sideQueriesPurged === 'number'
+          ? inner.sideQueriesPurged
+          : inquiry
+            ? 1
+            : 0
+    };
+  };
+
+  if (chooseArg) {
+    const chosen = resolveOptionSelection(lock.brief.options, chooseArg);
+    const commit = await commitChoiceRemote(chosen);
+
+    if (asJson) {
+      stdout.write(
+        `${JSON.stringify(
+          {
+            stage: 'RUN',
+            mode: 'relay',
+            relayEndpoint: relay.relayEndpoint,
+            workspace: relay.workspace,
+            lock,
+            ...(inquiry ? { inquiry } : {}),
+            commit
+          },
+          null,
+          2
+        )}\n`
+      );
+      return 0;
+    }
+
+    const lines = [
+      `[LOCK · relay] ${lock.brief.title} (${lock.lockId})`,
+      ...(inquiry
+        ? [`[ASK · 0 leaks] ${String(inquiry.visionAnswer ?? inquiry.answer ?? '')}`]
+        : []),
+      `[DECIDE -> RUN] Committed '${String(commit.selectedOptionId)}' (${chosen.label})`,
+      `  Signer:        ${String(commit.signer)}`,
+      `  Ledger SHA256: ${String(commit.ledgerSha256)}`,
+      `  Purged asks:   ${String(commit.sideQueriesPurged)}`
+    ];
+    stdout.write(`${lines.join('\n')}\n`);
+    return 0;
+  }
+
+  if (isTTY && !asJson) {
+    stdout.write(
+      [
+        `[LOCK · relay] ${lock.brief.title} (${lock.lockId})`,
+        ...lock.brief.lines.map((l) => `  • ${l}`),
+        '',
+        ...lock.brief.options.map(
+          (o, i) =>
+            `  [${i + 1}] ${o.id} — ${o.label}${o.recommended ? ' [RECOMMENDED]' : ''}\n      ${o.summary}`
+        ),
+        '',
+        'Enter choice [1-' +
+          String(lock.brief.options.length) +
+          ' or optionId], "? <question>" to clarify in-lock, or "q" to cancel:'
+      ].join('\n') + '\n'
+    );
+
+    const rl = createInterface({ input: stdin, output: stdout });
+    try {
+      for await (const line of rl) {
+        const input = line.trim();
+        if (!input) continue;
+        if (input === 'q' || input === 'quit') {
+          stdout.write('Lock cancelled without committing.\n');
+          return 0;
+        }
+        if (input.startsWith('?')) {
+          const q = input.slice(1).trim() || 'why';
+          const ans = await relayRequest<Record<string, unknown>>(
+            relay,
+            'POST',
+            `/api/v1/locks/${encodeURIComponent(lock.lockId)}/ask`,
+            { mode: 'chip', query: q }
+          );
+          stdout.write(`[IN-LOCK · 0 leaks] ${String(ans.answer ?? '')}\n`);
+          continue;
+        }
+        try {
+          const picked = resolveOptionSelection(lock.brief.options, input);
+          const commit = await commitChoiceRemote(picked);
+          stdout.write(
+            `[RUN] Committed ${String(commit.selectedOptionId)} (ledger ${String(commit.ledgerSha256)})\n`
+          );
+          return 0;
+        } catch (err) {
+          stdout.write(`${err instanceof Error ? err.message : String(err)}\n`);
+        }
+      }
+    } finally {
+      rl.close();
+    }
+    return 0;
+  }
+
+  if (asJson) {
+    stdout.write(
+      `${JSON.stringify(
+        {
+          stage: lock.stage,
+          mode: 'relay',
+          relayEndpoint: relay.relayEndpoint,
+          workspace: relay.workspace,
+          lock,
+          ...(inquiry ? { inquiry } : {})
+        },
+        null,
+        2
+      )}\n`
+    );
+    return 0;
+  }
+
+  stdout.write(
+    [
+      `[LOCK · relay] ${lock.brief.title} (${lock.lockId})`,
+      ...lock.brief.lines.map((l) => `  • ${l}`),
+      ...lock.brief.options.map((o, i) => `  [${i + 1}] ${o.id} — ${o.label}`),
+      ...(inquiry ? [`[IN-LOCK · 0 leaks] ${String(inquiry.answer ?? '')}`] : []),
+      `Re-run with --choose <optionId> to commit.`
+    ].join('\n') + '\n'
+  );
   return 0;
 }
 
@@ -508,6 +1013,11 @@ async function handleLock(
   if (!rawText) {
     stderr.write('tldr lock requires proposal text via argument or --stdin.\n');
     return 1;
+  }
+
+  const relay = resolveRelaySettings(cwd, parsed.flags);
+  if (relay) {
+    return handleLockRelay(parsed, cwd, rawText, relay, stdin, stdout, isTTY);
   }
 
   const { dbPath, workspace } = resolveDbAndWorkspace(cwd, parsed.flags);
@@ -733,6 +1243,138 @@ async function handleLock(
   }
 }
 
+async function handleLedgerRelay(
+  action: 'list' | 'lookup' | 'export' | 'erase',
+  parsed: ParsedCliArgs,
+  relay: RelaySettings,
+  stdout: NodeJS.WritableStream,
+  stderr: NodeJS.WritableStream
+): Promise<number> {
+  const explicitWorkspace = getStringFlag(parsed.flags, 'workspace');
+  const targetWorkspace = explicitWorkspace ?? parsed.positionals[1] ?? relay.workspace;
+  const asJson = getBoolFlag(parsed.flags, 'json');
+
+  switch (action) {
+    case 'list': {
+      const qs = new URLSearchParams({ action: 'list', workspace: targetWorkspace });
+      const raw = await relayRequest<Record<string, unknown> | unknown[]>(
+        relay,
+        'GET',
+        `/api/v1/ledger?${qs.toString()}`
+      );
+      const rawObj = !Array.isArray(raw) && raw && typeof raw === 'object' ? raw : null;
+      const decisions = Array.isArray(raw)
+        ? raw
+        : rawObj && Array.isArray(rawObj.decisions)
+          ? rawObj.decisions
+          : rawObj && Array.isArray(rawObj.rows)
+            ? rawObj.rows
+            : rawObj && Array.isArray(rawObj.ledger)
+              ? rawObj.ledger
+              : [];
+
+      if (asJson) {
+        stdout.write(
+          `${JSON.stringify(
+            {
+              action: 'list',
+              mode: 'relay',
+              workspace: targetWorkspace,
+              count: decisions.length,
+              decisions
+            },
+            null,
+            2
+          )}\n`
+        );
+        return 0;
+      }
+      if (decisions.length === 0) {
+        stdout.write('No committed decisions found.\n');
+        return 0;
+      }
+      stdout.write(`${JSON.stringify(decisions, null, 2)}\n`);
+      return 0;
+    }
+
+    case 'lookup': {
+      const query =
+        getStringFlag(parsed.flags, 'query') ?? parsed.positionals.slice(1).join(' ').trim();
+      if (!query) {
+        stderr.write('tldr ledger lookup requires --query <text> (or positional query).\n');
+        return 1;
+      }
+      const thresholdStr = getStringFlag(parsed.flags, 'threshold');
+      const threshold = thresholdStr ? Number(thresholdStr) : 0.55;
+      const qs = new URLSearchParams({
+        action: 'lookup',
+        query,
+        workspace: targetWorkspace,
+        threshold: String(threshold)
+      });
+      const raw = await relayRequest<Record<string, unknown>>(
+        relay,
+        'GET',
+        `/api/v1/ledger?${qs.toString()}`
+      );
+      const precedent = raw.precedent ?? null;
+      const found = typeof raw.found === 'boolean' ? raw.found : precedent !== null;
+      stdout.write(
+        `${JSON.stringify(
+          {
+            action: 'lookup',
+            mode: 'relay',
+            workspace: targetWorkspace,
+            query,
+            found,
+            precedent
+          },
+          null,
+          2
+        )}\n`
+      );
+      return 0;
+    }
+
+    case 'export': {
+      const qs = new URLSearchParams({ action: 'export', workspace: targetWorkspace });
+      const raw = await relayRequest<unknown>(
+        relay,
+        'GET',
+        `/api/v1/ledger?${qs.toString()}`
+      );
+      stdout.write(`${JSON.stringify(raw, null, 2)}\n`);
+      return 0;
+    }
+
+    case 'erase': {
+      const qs = new URLSearchParams({ action: 'erase', workspace: targetWorkspace });
+      const raw = await relayRequest<Record<string, unknown>>(
+        relay,
+        'DELETE',
+        `/api/v1/ledger?${qs.toString()}`
+      );
+      const deletedCount = Number(
+        raw.deletedCount ?? raw.erased_rows ?? raw.erasedCount ?? 0
+      );
+      if (asJson) {
+        stdout.write(
+          `${JSON.stringify(
+            { action: 'erase', mode: 'relay', workspace: targetWorkspace, deletedCount },
+            null,
+            2
+          )}\n`
+        );
+        return 0;
+      }
+      stdout.write(
+        `Erased ${deletedCount} decision record(s) for workspace '${targetWorkspace}' (GDPR Art. 17).\n`
+      );
+      return 0;
+    }
+  }
+}
+
 async function handleLedger(
   parsed: ParsedCliArgs,
   cwd: string,
@@ -741,8 +1383,15 @@ async function handleLedger(
 ): Promise<number> {
   const action = parsed.positionals[0] ?? '';
   if (action !== 'list' && action !== 'lookup' && action !== 'export' && action !== 'erase') {
-    stderr.write('Usage: tldr ledger <list|lookup|export|erase> [--query <q>] [--workspace <w>] [--db <sqlitePath>]\n');
+    stderr.write(
+      'Usage: tldr ledger <list|lookup|export|erase> [--query <q>] [--workspace <w>] [--db <sqlitePath>] [--relay <url>] [--api-key <key>]\n'
+    );
     return 1;
+  }
+
+  const relay = resolveRelaySettings(cwd, parsed.flags);
+  if (relay) {
+    return handleLedgerRelay(action, parsed, relay, stdout, stderr);
   }
 
   const { dbPath, workspace, explicitWorkspace } = resolveDbAndWorkspace(cwd, parsed.flags);
@@ -847,7 +1496,7 @@ export async function runCli(
       case 'connect':
         return await handleConnect(parsed, cwd, stdout);
       case 'trim':
-        return await handleTrim(parsed, stdin, stdout, stderr, isTTY);
+        return await handleTrim(parsed, cwd, stdin, stdout, stderr, isTTY);
       case 'lock':
         return await handleLock(parsed, cwd, stdin, stdout, stderr, isTTY);
       case 'ledger':

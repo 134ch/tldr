@@ -21,6 +21,7 @@ import {
   verifyGitHubSignature,
   verifySlackSignature,
 } from '../packages/channels/src/index.ts';
+import { renderDecisionCardHtml } from '../packages/mcp/src/index.ts';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -473,3 +474,47 @@ test('E2E live MCP stdio server roundtrip: initialize -> ui resource -> lock -> 
     assert.equal(exitCode, 0, `MCP stdio server exited with code ${exitCode}. stderr=${stderrLog}`);
   }
 });
+
+test('E2E adaptive MCP UI card themes (claude | chatgpt | gemini) with hydrated lock envelope', async (t) => {
+  const ledger = new SqliteDecisionLedger(':memory:');
+  t.after(() => {
+    ledger.close();
+  });
+
+  const runtime = new TldrDecisionRuntime({ ledger, workspace: 'theme-e2e' });
+  const brief = await runtime.trim(
+    [
+      'Select session cache policy for edge API gateway:',
+      'Option A: Redis Session Index (Recommended) — 2 ms lookup, instant revocation.',
+      'Option B: 15-min Stateless JWT — no edge cache hop, delayed revocation.',
+    ].join('\n'),
+    { decisionId: 'dec-theme-e2e', title: 'Edge Session Cache Policy' },
+  );
+  const envelope = await runtime.lock(brief, 'agent-theme-e2e');
+
+  const claudeHtml = renderDecisionCardHtml({ initialLock: envelope, hostTheme: 'claude' });
+  assert.match(claudeHtml, /data-theme="claude"/);
+  assert.match(claudeHtml, /#FAF9F5/i);
+  assert.match(claudeHtml, /#F3F1EA/i);
+  assert.match(claudeHtml, /#C96442/i);
+  assert.ok(claudeHtml.includes(envelope.lockId));
+  assert.ok(claudeHtml.includes('Edge Session Cache Policy'));
+
+  const chatgptHtml = renderDecisionCardHtml({ initialLock: envelope, hostTheme: 'chatgpt' });
+  assert.match(chatgptHtml, /data-theme="chatgpt"/);
+  assert.match(chatgptHtml, /#FFFFFF/i);
+  assert.match(chatgptHtml, /#F4F4F4/i);
+  assert.match(chatgptHtml, /#0D0D0D/i);
+  assert.ok(chatgptHtml.includes(envelope.lockId));
+
+  const geminiHtml = renderDecisionCardHtml({ initialLock: envelope, hostTheme: 'gemini' });
+  assert.match(geminiHtml, /data-theme="gemini"/);
+  assert.match(geminiHtml, /#FFFFFF/i);
+  assert.match(geminiHtml, /#F0F4F9/i);
+  assert.match(geminiHtml, /#0B57D0/i);
+  assert.match(geminiHtml, /#D3E3FD/i);
+  assert.match(geminiHtml, /object-fit:\s*contain/);
+  assert.match(geminiHtml, /ui\/initialize/);
+  assert.ok(geminiHtml.includes(envelope.lockId));
+});
+

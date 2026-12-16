@@ -20,7 +20,12 @@ import {
   sha256Hex,
   type ScreenshotInspectionRequest
 } from '../../stt-vision/src/index.ts';
-import { renderDecisionCardHtml, TLDR_UI_MIME_TYPE } from './ui-card.ts';
+import {
+  normalizeHostTheme,
+  renderDecisionCardHtml,
+  TLDR_UI_MIME_TYPE,
+  type DecisionCardRenderOptions
+} from './ui-card.ts';
 
 export const TLDR_MCP_PROTOCOL_VERSION = '2025-03-26' as const;
 const UI_RESOURCE_URI = 'ui://tldr/decision-card' as const;
@@ -493,6 +498,8 @@ export class McpServerHandler {
             return makeRpcError(rpcId, -32602, `Unknown resource URI: ${uri}`);
           }
           let initialLock = undefined;
+          let rawHostParam: string | null =
+            typeof params.hostTheme === 'string' ? params.hostTheme : null;
           const queryIdx = uri.indexOf('?');
           if (queryIdx !== -1) {
             const search = new URLSearchParams(uri.slice(queryIdx + 1));
@@ -500,8 +507,16 @@ export class McpServerHandler {
             if (lockId) {
               initialLock = this.runtime.getLock(lockId);
             }
+            const uriHost = search.get('hostTheme') ?? search.get('host');
+            if (uriHost !== null) {
+              rawHostParam = uriHost;
+            }
           }
-          const html = renderDecisionCardHtml(initialLock ? { initialLock } : {});
+          const renderOpts: DecisionCardRenderOptions = {
+            ...(initialLock !== undefined ? { initialLock } : {}),
+            ...(rawHostParam !== null ? { hostTheme: normalizeHostTheme(rawHostParam) } : {})
+          };
+          const html = renderDecisionCardHtml(renderOpts);
           return {
             jsonrpc: '2.0',
             id: rpcId,
@@ -994,11 +1009,14 @@ export class McpServerHandler {
       if (req.method === 'GET' && pathname === '/ui/decision-card') {
         const lockId = reqUrl.searchParams.get('lockId');
         const initialLock = lockId ? this.runtime.getLock(lockId) : undefined;
-        const html = renderDecisionCardHtml(
-          initialLock
-            ? { initialLock, enableHttpFallback: true }
-            : { enableHttpFallback: true }
-        );
+        const rawHost = reqUrl.searchParams.get('host') ?? reqUrl.searchParams.get('hostTheme');
+        const hostTheme = normalizeHostTheme(rawHost);
+        const renderOpts: DecisionCardRenderOptions = {
+          enableHttpFallback: true,
+          hostTheme,
+          ...(initialLock !== undefined ? { initialLock } : {})
+        };
+        const html = renderDecisionCardHtml(renderOpts);
         setCorsHeaders(res);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(html);

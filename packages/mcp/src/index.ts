@@ -28,8 +28,11 @@ export const tldrLockDecisionToolSchema = {
 
 export {
   TLDR_UI_MIME_TYPE,
+  normalizeHostTheme,
   renderDecisionCardHtml,
-  type DecisionCardRenderOptions
+  type DecisionCardRenderOptions,
+  type HostTheme,
+  type ResolvedHostTheme
 } from './ui-card.ts';
 
 export {
