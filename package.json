@@ -1,0 +1,19 @@
+{
+  "name": "@134ch/tldr-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TLDR (Trim · Lock · Decide · Run) — Transactional LLM Decision Runtime for CLI, MCP Apps, Slack, Discord, Telegram, GitHub PRs, and GitLab MRs.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/134ch/tldr.git"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "python3 -m http.server 4321 --bind 127.0.0.1 --directory apps/web",
+    "deploy:web": "npx wrangler pages deploy apps/web"
+  }
+}
