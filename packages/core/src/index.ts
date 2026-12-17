@@ -31,6 +31,11 @@ export interface LockEnvelope {
   readonly brief: DecisionBrief;
   readonly createdAtIso: string;
   readonly precedentMatch?: LedgerPrecedent;
+  /**
+   * Where to post this decision besides the card, e.g. "slack:C0123", "telegram:-100123",
+   * "discord:1234", "github:owner/repo#12", "gitlab:group/project!7".
+   */
+  readonly notify?: readonly string[];
 }
 
 export interface DecisionCommitPayload {
@@ -99,5 +104,9 @@ export interface LedgerDecisionRecord {
 export { trimProposal } from './trim.ts';
 export type { TrimProposalOptions } from './trim.ts';
 export { SqliteDecisionLedger } from './ledger.ts';
-export { TldrDecisionRuntime } from './runtime.ts';
-export type { TldrRuntimeOptions } from './runtime.ts';
+export { TldrDecisionRuntime, hashApprovalToken } from './runtime.ts';
+export type { TldrRuntimeOptions, LockOptions, AwaitDecisionResult } from './runtime.ts';
+export type { StoredLock, LockStatus, ChannelPost } from './ledger.ts';
+export { findOption, resolveOption, findOptionsMentioned } from './options.ts';
+export { answerGrounded, buildAskContext, createAnthropicAnswerer } from './ask.ts';
+export type { AskContext, AskAnswerFn, AnthropicAnswererOptions } from './ask.ts';

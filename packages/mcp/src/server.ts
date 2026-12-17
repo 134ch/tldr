@@ -12,8 +12,11 @@ import {
   type DecisionBrief,
   type DecisionOption,
   type EphemeralQueryMode,
-  type SpeculativeChip
+  type SpeculativeChip,
+  type AskAnswerFn,
+  createAnthropicAnswerer
 } from '../../core/src/index.ts';
+import { renderApprovalPage } from './approval-page.ts';
 import {
   EphemeralSttEngine,
   EphemeralVisionEngine,
@@ -28,6 +31,7 @@ import {
 } from './ui-card.ts';
 
 export const TLDR_MCP_PROTOCOL_VERSION = '2025-03-26' as const;
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2025-06-18', '2025-11-25'] as const;
 const UI_RESOURCE_URI = 'ui://tldr/decision-card' as const;
 const SERVER_NAME = '@134ch/tldr-mcp' as const;
 const SERVER_VERSION = '0.1.0' as const;
@@ -35,6 +39,12 @@ const SERVER_VERSION = '0.1.0' as const;
 export interface McpServerOptions {
   readonly dbPath?: string;
   readonly workspace?: string;
+  /** Optional LLM answerer for in-lock questions (see createAnthropicAnswerer). */
+  readonly answerFn?: AskAnswerFn;
+  /** Base URL used to build approval links (set automatically in --http mode). */
+  readonly approvalBaseUrl?: string;
+  /** Called when a lock is created, with the approval link for the human. */
+  readonly onLock?: (info: { lockId: string; title: string; approvalUrl?: string }) => void;
 }
 
 export interface JsonRpcRequest {
@@ -115,7 +125,13 @@ export const TLDR_MCP_TOOLS = [
             }
           }
         },
-        agentRunId: { type: 'string', description: 'Paused agent run identifier.' }
+        agentRunId: { type: 'string', description: 'Paused agent run identifier.' },
+        notify: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Optional extra places to ask the person, if the TLDR channel gateway is running: "slack:<channelId>", "telegram:<chatId>", "discord:<channelId>", "github:<owner/repo>#<pr>", "gitlab:<group/project>!<mr>".'
+        }
       }
     },
     _meta: {
@@ -145,19 +161,39 @@ export const TLDR_MCP_TOOLS = [
     }
   },
   {
-    name: 'tldr_decide_commit',
-    title: 'Commit Atomic Decision & Resume Run',
+    name: 'tldr_await_decision',
+    title: 'Wait for the Human Decision',
     description:
-      'Sign and commit a human choice for an active lock, purge ephemeral side-queries, write SHA-256 precedent to SQLite Decision Ledger, and transition to RUN.',
+      'After tldr_lock_decision, call this to wait for the person to choose. Returns status "committed" with the chosen option, or "pending" if they have not decided yet (call again). You cannot choose for them. If your client supports elicitation, the person is asked directly.',
     inputSchema: {
       type: 'object',
-      required: ['lockId', 'selectedOptionId'],
+      required: ['lockId'],
+      properties: {
+        lockId: { type: 'string', description: 'Lock ID returned by tldr_lock_decision.' },
+        timeoutSeconds: { type: 'number', description: 'How long to wait before returning "pending" (default 50, max 300).' }
+      }
+    }
+  },
+  {
+    name: 'tldr_decide_commit',
+    title: 'Commit Human Decision (card only)',
+    description:
+      'Used by the decision card when the person clicks an option. Requires the one-time approval token that only the card receives. Agents cannot use this tool: call tldr_await_decision instead.',
+    inputSchema: {
+      type: 'object',
+      required: ['lockId', 'selectedOptionId', 'approvalToken'],
       properties: {
         lockId: { type: 'string', description: 'Active lock ID.' },
-        selectedOptionId: { type: 'string', description: 'Chosen DecisionOption id.' },
-        signer: { type: 'string', description: 'Human reviewer identifier (default: human).' },
-        channel: { type: 'string', description: 'Origin channel (default: mcp).' },
+        selectedOptionId: { type: 'string', description: 'Chosen option: id, number, or letter.' },
+        approvalToken: { type: 'string', description: 'One-time approval token delivered to the card only.' },
+        signer: { type: 'string', description: 'Who decided (default: human).' },
+        channel: { type: 'string', description: 'Origin channel (default: mcp-app).' },
         visualAttachmentSha256: { type: 'string', description: 'Optional SHA-256 of inspected visual attachment.' }
+      }
+    },
+    _meta: {
+      ui: {
+        visibility: ['app']
       }
     }
   },
@@ -385,6 +421,15 @@ export class McpServerHandler {
   readonly sttEngine: EphemeralSttEngine;
   readonly visionEngine: EphemeralVisionEngine;
   private closed: boolean;
+  private approvalBaseUrl: string | undefined;
+  private readonly onLock: McpServerOptions['onLock'];
+  private clientCapabilities: Record<string, unknown> = {};
+  private outbound: ((msg: unknown) => void) | undefined;
+  private readonly pendingOutbound = new Map<
+    string,
+    { resolve: (v: unknown) => void; reject: (e: Error) => void }
+  >();
+  private outboundSeq = 0;
 
   constructor(options: McpServerOptions = {}) {
     this.workspace = options.workspace && options.workspace.trim().length > 0
@@ -393,8 +438,11 @@ export class McpServerHandler {
     this.ledger = new SqliteDecisionLedger(options.dbPath);
     this.runtime = new TldrDecisionRuntime({
       ledger: this.ledger,
-      workspace: this.workspace
+      workspace: this.workspace,
+      ...(options.answerFn ? { answerFn: options.answerFn } : {})
     });
+    this.approvalBaseUrl = options.approvalBaseUrl;
+    this.onLock = options.onLock;
     this.sttEngine = new EphemeralSttEngine();
     this.visionEngine = new EphemeralVisionEngine();
     this.closed = false;
@@ -413,6 +461,19 @@ export class McpServerHandler {
     }
 
     const req = rawReq as Record<string, unknown>;
+    if (req.method === undefined && req.id !== undefined && ('result' in req || 'error' in req)) {
+      const waiter = this.pendingOutbound.get(String(req.id));
+      if (waiter) {
+        this.pendingOutbound.delete(String(req.id));
+        if (req.error) {
+          const e = req.error as { message?: string };
+          waiter.reject(new Error(e.message ?? 'Client returned an error'));
+        } else {
+          waiter.resolve(req.result);
+        }
+      }
+      return null;
+    }
     const hasId = Object.prototype.hasOwnProperty.call(req, 'id') && req.id !== undefined;
     const rpcId: string | number | null =
       hasId && (typeof req.id === 'string' || typeof req.id === 'number' || req.id === null)
@@ -438,12 +499,20 @@ export class McpServerHandler {
 
     try {
       switch (method) {
-        case 'initialize':
+        case 'initialize': {
+          this.clientCapabilities =
+            params.capabilities && typeof params.capabilities === 'object'
+              ? (params.capabilities as Record<string, unknown>)
+              : {};
+          const requested = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
+          const negotiated = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested)
+            ? requested
+            : TLDR_MCP_PROTOCOL_VERSION;
           return {
             jsonrpc: '2.0',
             id: rpcId,
             result: {
-              protocolVersion: TLDR_MCP_PROTOCOL_VERSION,
+              protocolVersion: negotiated,
               capabilities: {
                 tools: { listChanged: false },
                 resources: { subscribe: false, listChanged: false },
@@ -458,9 +527,10 @@ export class McpServerHandler {
                 version: SERVER_VERSION
               },
               instructions:
-                'Use tldr_lock_decision to pause on a single clickable Decision Card (ui://tldr/decision-card), tldr_ask_in_lock for zero-leak clarifications, and tldr_decide_commit to sign and resume execution.'
+                'When you reach a decision the person should make, call tldr_lock_decision, then call tldr_await_decision and wait. The person decides on the card (or in the elicitation prompt, a terminal, or a connected channel). Never pick an option for them; you have no tool that can.'
             }
           };
+        }
 
         case 'ping':
           return { jsonrpc: '2.0', id: rpcId, result: {} };
@@ -577,6 +647,8 @@ export class McpServerHandler {
         return this.toolAskInLock(args);
       case 'tldr_decide_commit':
         return this.toolDecideCommit(args);
+      case 'tldr_await_decision':
+        return this.toolAwaitDecision(args);
       case 'tldr_ledger_manage':
         return this.toolLedgerManage(args);
       default:
@@ -639,21 +711,47 @@ export class McpServerHandler {
         ? args.agentRunId.trim()
         : 'mcp-agent';
 
-    const lock = await this.runtime.lock(brief, agentRunId);
+    const notify = Array.isArray(args.notify)
+      ? args.notify.filter((n): n is string => typeof n === 'string' && n.trim().length > 0).slice(0, 8)
+      : [];
+    const lock = await this.runtime.lock(brief, agentRunId, {
+      ...(rawText.length > 0 ? { sourceText: rawText } : {}),
+      ...(notify.length > 0 ? { notify } : {})
+    });
+    const approvalToken = this.runtime.getApprovalToken(lock.lockId) ?? '';
+    const approvalUrl = this.approvalBaseUrl
+      ? `${this.approvalBaseUrl}/approve/${encodeURIComponent(lock.lockId)}?t=${encodeURIComponent(approvalToken)}`
+      : undefined;
+    this.onLock?.({
+      lockId: lock.lockId,
+      title: lock.brief.title,
+      ...(approvalUrl ? { approvalUrl } : {})
+    });
+
     const payload = {
       lockId: lock.lockId,
       stage: lock.stage,
+      status: 'waiting_for_human',
       agentRunId: lock.agentRunId,
       decisionId: lock.brief.decisionId,
       brief: lock.brief,
       precedentMatch: lock.precedentMatch ?? null,
       lock,
-      uiResourceUri: UI_RESOURCE_URI
+      uiResourceUri: UI_RESOURCE_URI,
+      next:
+        `Stop and wait for the person. Call tldr_await_decision with lockId "${lock.lockId}". ` +
+        'Do not choose an option yourself. If the person cannot see a card, tell them to pick on the approval page shown by the TLDR server, ' +
+        `or run: tldr decide ${lock.lockId}`
     };
 
+    // The approval token goes only in _meta, which hosts hand to the card UI, not to the model.
     return toolSuccess(payload, {
       ui: {
         resourceUri: UI_RESOURCE_URI
+      },
+      'tldr/approval': {
+        token: approvalToken,
+        ...(approvalUrl ? { url: approvalUrl } : {})
       }
     });
   }
@@ -791,6 +889,13 @@ export class McpServerHandler {
     if (!lockId || !selectedOptionId) {
       return toolError('tldr_decide_commit requires lockId and selectedOptionId.');
     }
+    const approvalToken = typeof args.approvalToken === 'string' ? args.approvalToken.trim() : '';
+    if (!this.runtime.verifyApprovalToken(lockId, approvalToken)) {
+      return toolError(
+        'Only the person can commit this decision. Ask them to choose on the decision card ' +
+          `(or run \`tldr decide ${lockId}\`), then call tldr_await_decision to get their choice.`
+      );
+    }
 
     const signer =
       typeof args.signer === 'string' && args.signer.trim().length > 0
@@ -799,7 +904,7 @@ export class McpServerHandler {
     const channel =
       typeof args.channel === 'string' && args.channel.trim().length > 0
         ? args.channel.trim()
-        : 'mcp';
+        : 'mcp-app';
     const visualAttachmentSha256 =
       typeof args.visualAttachmentSha256 === 'string' && args.visualAttachmentSha256.trim().length > 0
         ? args.visualAttachmentSha256.trim()
@@ -820,6 +925,115 @@ export class McpServerHandler {
     } catch (error) {
       return toolError(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  private async toolAwaitDecision(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const lockId = typeof args.lockId === 'string' ? args.lockId.trim() : '';
+    if (!lockId) return toolError('tldr_await_decision requires lockId.');
+    const stored = this.runtime.getStoredLock(lockId);
+    if (!stored) return toolError(`Unknown lockId: ${lockId}`);
+
+    const rawTimeout = typeof args.timeoutSeconds === 'number' ? args.timeoutSeconds : 50;
+    const timeoutMs = Math.min(300, Math.max(0, rawTimeout)) * 1000;
+
+    if (stored.status === 'pending' && this.canElicit()) {
+      const elicited = await this.elicitDecision(lockId).catch(() => undefined);
+      if (elicited) {
+        return toolSuccess({ ...elicited, stage: 'RUN', status: 'committed' });
+      }
+    }
+
+    try {
+      const result = await this.runtime.awaitDecision(lockId, { timeoutMs });
+      if (result.status === 'committed' && result.commit) {
+        return toolSuccess({
+          lockId,
+          status: 'committed',
+          stage: 'RUN',
+          selectedOptionId: result.commit.selectedOptionId,
+          chosenOption: result.commit.chosenOption,
+          signer: result.commit.signer,
+          channel: result.commit.channel,
+          ledgerSha256: result.commit.ledgerSha256,
+          commit: result.commit
+        });
+      }
+      if (result.status === 'cancelled') {
+        return toolSuccess({ lockId, status: 'cancelled', next: 'The person dismissed this decision. Ask them how to proceed.' });
+      }
+      return toolSuccess({
+        lockId,
+        status: 'pending',
+        next: `The person has not decided yet. Call tldr_await_decision again with lockId "${lockId}". Do not proceed or choose for them.`
+      });
+    } catch (error) {
+      return toolError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private canElicit(): boolean {
+    return Boolean(this.outbound && this.clientCapabilities.elicitation);
+  }
+
+  /** Sends a JSON-RPC request to the client (stdio only) and waits for its response. */
+  requestClient(method: string, params: unknown, timeoutMs = 600_000): Promise<unknown> {
+    const send = this.outbound;
+    if (!send) return Promise.reject(new Error('No client channel for server-initiated requests.'));
+    const id = `tldr-srv-${(this.outboundSeq += 1)}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingOutbound.delete(id);
+        reject(new Error(`${method} timed out`));
+      }, timeoutMs);
+      this.pendingOutbound.set(id, {
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        }
+      });
+      send({ jsonrpc: '2.0', id, method, params });
+    });
+  }
+
+  /** Asks the person directly through the MCP client (elicitation). The answer never passes through the model. */
+  private async elicitDecision(lockId: string): Promise<Record<string, unknown> | undefined> {
+    const lock = this.runtime.getLock(lockId);
+    if (!lock) return undefined;
+    const opts = lock.brief.options;
+    const result = (await this.requestClient('elicitation/create', {
+      message: [
+        `Decision needed: ${lock.brief.title}`,
+        ...lock.brief.lines,
+        '',
+        ...opts.map(
+          (o, i) => `${String.fromCharCode(65 + i)}. ${o.label}${o.recommended ? ' (recommended)' : ''}: ${o.summary}`
+        )
+      ].join('\n'),
+      requestedSchema: {
+        type: 'object',
+        properties: {
+          choice: {
+            type: 'string',
+            title: 'Your choice',
+            enum: opts.map((o) => o.id),
+            enumNames: opts.map((o, i) => `${String.fromCharCode(65 + i)}. ${o.label}`)
+          }
+        },
+        required: ['choice']
+      }
+    })) as { action?: string; content?: { choice?: unknown } } | undefined;
+
+    if (!result || result.action !== 'accept' || typeof result.content?.choice !== 'string') {
+      return undefined;
+    }
+    const current = this.runtime.getStoredLock(lockId);
+    if (!current || current.status !== 'pending') return undefined;
+    const commit = await this.runtime.decide(lockId, result.content.choice, 'human', 'mcp-elicitation');
+    return { ...commit };
   }
 
   private async toolLedgerManage(args: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -931,15 +1145,19 @@ export class McpServerHandler {
         crlfDelay: Infinity
       });
 
-      let inFlight = Promise.resolve();
+      const inFlight = new Set<Promise<void>>();
+      this.outbound = (msg) => {
+        output.write(`${JSON.stringify(msg)}\n`);
+      };
 
       rl.on('line', (line: string) => {
         const trimmed = line.trim();
         if (trimmed.length === 0) return;
 
-        inFlight = inFlight
-          .then(async () => {
-            const reply = await this.handleRawMessage(trimmed);
+        // Requests run concurrently so a long tldr_await_decision does not block
+        // other calls (or the client's answer to an elicitation request).
+        const job: Promise<void> = this.handleRawMessage(trimmed)
+          .then((reply) => {
             if (reply !== null) {
               output.write(`${reply}\n`);
             }
@@ -948,11 +1166,20 @@ export class McpServerHandler {
             process.stderr.write(
               `[tldr-mcp] stdio error: ${err instanceof Error ? err.message : String(err)}\n`
             );
+          })
+          .finally(() => {
+            inFlight.delete(job);
           });
+        inFlight.add(job);
       });
 
       rl.on('close', () => {
-        inFlight.finally(() => {
+        this.outbound = undefined;
+        for (const waiter of this.pendingOutbound.values()) {
+          waiter.reject(new Error('Client disconnected'));
+        }
+        this.pendingOutbound.clear();
+        Promise.allSettled([...inFlight]).finally(() => {
           this.close();
           resolve();
         });
@@ -1006,15 +1233,85 @@ export class McpServerHandler {
         return;
       }
 
+      const approveMatch = /^\/approve\/([A-Za-z0-9_-]+)(\/dismiss)?$/.exec(pathname);
+      if (approveMatch) {
+        const lockId = approveMatch[1] as string;
+        const sendHtml = (status: number, html: string): void => {
+          res.writeHead(status, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Referrer-Policy': 'no-referrer',
+            'X-Frame-Options': 'DENY'
+          });
+          res.end(html);
+        };
+        const renderState = (token: string | undefined): string => {
+          const stored = this.runtime.getStoredLock(lockId);
+          if (!stored || !this.runtime.verifyApprovalToken(lockId, token)) {
+            return renderApprovalPage({ status: 'invalid' });
+          }
+          return renderApprovalPage({
+            lock: stored.envelope,
+            status: stored.status,
+            ...(token ? { token } : {}),
+            ...(stored.commit
+              ? { chosenLabel: stored.commit.chosenOption.label, signer: stored.commit.signer }
+              : {})
+          });
+        };
+
+        if (req.method === 'GET' && !approveMatch[2]) {
+          sendHtml(200, renderState(reqUrl.searchParams.get('t') ?? undefined));
+          return;
+        }
+        if (req.method === 'POST') {
+          const chunks: Buffer[] = [];
+          req.on('data', (c: Buffer) => {
+            if (chunks.reduce((n, b) => n + b.byteLength, 0) < 64 * 1024) chunks.push(c);
+          });
+          req.on('end', () => {
+            const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+            const token = form.get('t') ?? undefined;
+            if (!this.runtime.verifyApprovalToken(lockId, token)) {
+              sendHtml(403, renderApprovalPage({ status: 'invalid' }));
+              return;
+            }
+            const stored = this.runtime.getStoredLock(lockId);
+            if (stored?.status !== 'pending') {
+              sendHtml(200, renderState(token));
+              return;
+            }
+            if (approveMatch[2]) {
+              this.runtime.cancel(lockId);
+              sendHtml(200, renderState(token));
+              return;
+            }
+            const signer = (form.get('signer') ?? '').trim().slice(0, 80) || 'human';
+            const option = form.get('option') ?? '';
+            this.runtime
+              .decide(lockId, option, signer, 'approval-page')
+              .then(() => sendHtml(200, renderState(token)))
+              .catch((err: unknown) =>
+                sendHtml(400, renderApprovalPage({ status: 'invalid', message: err instanceof Error ? err.message : String(err) }))
+              );
+          });
+          return;
+        }
+      }
+
       if (req.method === 'GET' && pathname === '/ui/decision-card') {
         const lockId = reqUrl.searchParams.get('lockId');
         const initialLock = lockId ? this.runtime.getLock(lockId) : undefined;
         const rawHost = reqUrl.searchParams.get('host') ?? reqUrl.searchParams.get('hostTheme');
         const hostTheme = normalizeHostTheme(rawHost);
+        const cardToken = reqUrl.searchParams.get('t') ?? undefined;
         const renderOpts: DecisionCardRenderOptions = {
           enableHttpFallback: true,
           hostTheme,
-          ...(initialLock !== undefined ? { initialLock } : {})
+          ...(initialLock !== undefined ? { initialLock } : {}),
+          ...(lockId && cardToken && this.runtime.verifyApprovalToken(lockId, cardToken)
+            ? { approvalToken: cardToken }
+            : {})
         };
         const html = renderDecisionCardHtml(renderOpts);
         setCorsHeaders(res);
@@ -1126,6 +1423,7 @@ export class McpServerHandler {
     const address = server.address() as AddressInfo;
     const boundPort = address.port;
     const url = `http://${host}:${boundPort}`;
+    this.approvalBaseUrl ??= url;
 
     return {
       server,
@@ -1215,9 +1513,25 @@ export async function runMcpServerCli(argv: readonly string[] = process.argv.sli
     return;
   }
 
+  const answerFn =
+    process.env.TLDR_ASK_MODEL === 'anthropic' && process.env.ANTHROPIC_API_KEY
+      ? createAnthropicAnswerer({
+          apiKey: process.env.ANTHROPIC_API_KEY,
+          ...(process.env.TLDR_ASK_MODEL_ID ? { model: process.env.TLDR_ASK_MODEL_ID } : {})
+        })
+      : undefined;
   const serverOpts: McpServerOptions = {
     ...(flags.dbPath !== undefined ? { dbPath: flags.dbPath } : {}),
-    ...(flags.workspace !== undefined ? { workspace: flags.workspace } : {})
+    ...(flags.workspace !== undefined ? { workspace: flags.workspace } : {}),
+    ...(answerFn ? { answerFn } : {}),
+    // stderr is the person's terminal, not the model's context.
+    onLock: ({ lockId, title, approvalUrl }) => {
+      process.stderr.write(
+        `[tldr-mcp] Decision needed: ${title}\n` +
+          (approvalUrl ? `[tldr-mcp]   Approve in browser: ${approvalUrl}\n` : '') +
+          `[tldr-mcp]   Or in a terminal: tldr decide ${lockId}${flags.dbPath ? ` --db ${flags.dbPath}` : ''}\n`
+      );
+    }
   };
   const mcp = createTldrMcpServer(serverOpts);
 

@@ -27,6 +27,25 @@ Zero external npm runtime dependencies — runs natively on **Node.js `>= 22.23.
 
 ---
 
+## Only a person can decide
+
+An agent can lock a decision and wait for it. It cannot make it.
+
+- `tldr_lock_decision` returns the card and a `lockId`. The agent then calls `tldr_await_decision`, which returns `pending` until a person has chosen, then the choice and who made it.
+- `tldr_decide_commit` needs a one-time approval token. The token is only sent to the decision card (in the tool result's `_meta`, which hosts give to the card UI, not to the model), and the tool is marked `visibility: ["app"]` so MCP Apps hosts hide it from the model. Without the token the call fails.
+- Where there is no card, the person decides somewhere the agent can't reach: the MCP client's own prompt (MCP elicitation, used automatically when the client supports it), the approval link the local HTTP server prints to its terminal, `tldr decide <lockId>` in a terminal, or a Slack / Telegram / Discord button or a `/tldr choose b` comment on a GitHub PR or GitLab MR (see [Channels](#channels-slack-telegram-discord-github-gitlab)).
+- Decisions are stored as pending locks in the SQLite ledger, so every surface that shares the ledger file sees the same state. A lock can be decided once; the proposal text kept for answering questions is deleted on commit.
+
+What this does not stop: an agent that has a shell on the same machine can still run `tldr decide` itself or edit the ledger file. If your agent has a shell, run TLDR (or at least the ledger) where the agent can't write, or use the Cloud Relay.
+
+### Asking questions inside a lock
+
+`tldr_ask_in_lock` and `--ask` answer from the original proposal text. A question about "option A" or "the second one" is answered from what the proposal says about that option. If the proposal does not cover the question, the answer says so instead of guessing.
+
+To use an LLM for these answers, set `TLDR_ASK_MODEL=anthropic` and `ANTHROPIC_API_KEY` before starting the MCP server (optional `TLDR_ASK_MODEL_ID`, default `claude-haiku-5-5`). The model only sees the brief and the proposal text. Without these variables nothing leaves your machine.
+
+---
+
 ## Open-Source Packages (`134ch/tldr`)
 
 | Package | Directory | Responsibility |
@@ -71,13 +90,20 @@ node packages/cli/src/cli.ts init --workspace acme-eng --region weur
 node packages/cli/src/cli.ts trim "Option A: Redis session index (2ms revoke). Option B: Stateless JWT (15m TTL)."
 cat proposal.txt | node packages/cli/src/cli.ts trim --stdin
 
-# 3. Lock a decision, run an isolated side-question, and commit an option
+# 3. Lock a decision, ask a side-question, and pick an option yourself
+#    --choose takes a letter (a), a number (1), option-a, the option id (opt-1) or the label
 node packages/cli/src/cli.ts lock "Option A: Redis index. Option B: Stateless JWT." \
   --ask "Does Option A break mobile refresh tokens?" \
-  --choose option-a \
+  --choose a \
   --signer @lead \
   --db ./tldr-ledger.sqlite \
   --json
+
+# 3b. Or lock without choosing: the decision waits for a person
+node packages/cli/src/cli.ts lock "Option A: Roll back now. Option B: Patch forward." --db ./tldr-ledger.sqlite
+node packages/cli/src/cli.ts pending --db ./tldr-ledger.sqlite             # what is waiting
+node packages/cli/src/cli.ts decide <lockId> --db ./tldr-ledger.sqlite      # a person picks (interactive)
+node packages/cli/src/cli.ts wait <lockId> --db ./tldr-ledger.sqlite        # a script blocks until they do
 
 # 4. Query, export, or GDPR-erase the local SQLite Decision Ledger
 node packages/cli/src/cli.ts ledger list --workspace acme-eng --db ./tldr-ledger.sqlite
@@ -107,7 +133,7 @@ node packages/cli/src/cli.ts trim "Option A: Redis index. Option B: Stateless JW
 node packages/cli/src/cli.ts lock "Option A: Redis index. Option B: Stateless JWT." \
   --relay https://thetldr.app \
   --ask "Does Option A break mobile refresh tokens?" \
-  --choose option-a \
+  --choose a \
   --signer @lead \
   --json
 node packages/cli/src/cli.ts ledger list --workspace acme-eng --relay https://thetldr.app --json
@@ -119,25 +145,29 @@ node packages/cli/src/cli.ts ledger list --workspace acme-eng --relay https://th
 
 Choose either the **Zero-Install Remote Open-Core MCP** (`https://thetldr.app/mcp`) or the **Local Apache-2.0 Stdio / HTTP MCP** (`packages/mcp/src/server.ts`). Both render the host-adaptive `ui://tldr/decision-card` (`claude` warm parchment/terracotta, `chatgpt` crisp monochrome, `gemini` Google cobalt) via `hostTheme` / `?host=claude|chatgpt|gemini` and `ui/initialize` context detection.
 
-### Option A — Zero-Install Remote Open-Core MCP (`https://thetldr.app/mcp`)
+### Option A — Hosted remote MCP (`https://thetldr.app/mcp`, TLDR Cloud early access)
+
+The hosted server needs a workspace key (`tldr_wk_...`). Every call is scoped to that workspace.
 
 | Client | Configuration |
 | --- | --- |
-| **Claude** (Web / Desktop / Code) | Add Remote MCP Connector URL `https://thetldr.app/mcp`, or run `claude mcp add --transport http tldr https://thetldr.app/mcp` |
-| **ChatGPT** (Developer Mode / Remote MCP) | Add MCP Connector URL `https://thetldr.app/mcp` (Streamable HTTP JSON-RPC 2.0 + `SEP-1865` UI) |
-| **Gemini** (Gemini CLI / Antigravity `mcp_config.json`) | Configure `"httpUrl": "https://thetldr.app/mcp"` (or `"url": "https://thetldr.app/mcp"`) in `mcpServers.tldr` |
-
-Example Gemini / Antigravity remote entry:
+| **Claude** (web / desktop custom connector) | Add connector URL `https://thetldr.app/mcp`. Claude opens a TLDR page where you paste your workspace key once (OAuth 2.1). |
+| **Claude Code** | `claude mcp add --transport http tldr https://thetldr.app/mcp --header "Authorization: Bearer tldr_wk_..."` |
+| **ChatGPT** (Developer Mode connector) | Add connector URL `https://thetldr.app/mcp` and choose OAuth. Same key page as Claude. |
+| **Gemini** (Gemini CLI / Antigravity) | `"httpUrl": "https://thetldr.app/mcp"` with `"headers": {"Authorization": "Bearer tldr_wk_..."}` in `mcpServers.tldr` |
 
 ```json
 {
   "mcpServers": {
     "tldr": {
-      "httpUrl": "https://thetldr.app/mcp"
+      "httpUrl": "https://thetldr.app/mcp",
+      "headers": { "Authorization": "Bearer tldr_wk_..." }
     }
   }
 }
 ```
+
+No key yet? Run the local server below; it needs no account.
 
 ### Option B — Local Apache-2.0 Stdio & Self-Hosted HTTP MCP
 
@@ -204,11 +234,38 @@ To connect ChatGPT Developer Mode to your local server instead of `https://thetl
 - **UI Resource (`SEP-1865`)**: `ui://tldr/decision-card` (`text/html;profile=mcp-app`) rendered via `renderDecisionCardHtml({ hostTheme })`
 - **Tools**:
   1. `tldr_trim` — Distill verbose text into a 3-line `DecisionBrief` with options & speculative chips.
-  2. `tldr_lock_decision` — Create a single-focus `LockEnvelope` (accepts `rawText` or structured `title`/`lines`/`options`) attached to `ui://tldr/decision-card`.
-  3. `tldr_ask_in_lock` — Answer ephemeral `chip`, `stt` (`base64Audio`), or `vision` (`base64Image`) side-queries inside the lock with zero main-agent leakage and immediate buffer zeroing.
-  4. `tldr_decide_commit` — Commit the human's chosen option, purge side-queries, and record the SHA-256 precedent in the SQLite / D1 Decision Ledger.
-  5. `tldr_ledger_manage` — Run `lookup`, `list`, `export` (Art. 20), or `erase` (Art. 17) on the workspace ledger.
+  2. `tldr_lock_decision` — Lock the agent on one decision (accepts `rawText` or structured `title`/`lines`/`options`, plus optional `notify` targets such as `slack:C0123` or `github:owner/repo#12`) attached to `ui://tldr/decision-card`.
+  3. `tldr_ask_in_lock` — Answer `chip`, `stt` (`base64Audio`), or `vision` (`base64Image`) questions inside the lock, from the proposal text, without adding them to the agent's context.
+  4. `tldr_await_decision` — The agent waits here until a person decides. Returns `pending`, `committed` (with the option and signer) or `cancelled`.
+  5. `tldr_decide_commit` — Card only. Commits the person's click; requires the approval token the card receives.
+  6. `tldr_ledger_manage` — Run `lookup`, `list`, `export` (Art. 20), or `erase` (Art. 17) on the workspace ledger.
 
+Run the local server with `--db <path>` (the CLI's `tldr mcp` does this from `tldr.config.json`) so `tldr decide` and the channel gateway see the same decisions. In `--http` mode, `GET /approve/<lockId>?t=<token>` is the approval page; its link is printed to the server's terminal for each new decision.
+
+
+---
+
+## Channels (Slack, Telegram, Discord, GitHub, GitLab)
+
+`tldr channels serve` runs a small bot gateway next to your MCP server. It posts every waiting decision to your chat or PR, takes the click or comment back through the platform's signed webhook, commits it as that person, and updates the card everywhere once someone decides.
+
+```bash
+TLDR_SLACK_BOT_TOKEN=xoxb-... TLDR_SLACK_SIGNING_SECRET=... TLDR_SLACK_CHANNEL=C0123 \
+TLDR_TELEGRAM_BOT_TOKEN=123:abc TLDR_TELEGRAM_SECRET_TOKEN=... TLDR_TELEGRAM_CHAT_ID=-100123 \
+node packages/cli/src/cli.ts channels serve --port 8787 --db ./tldr-ledger.sqlite
+```
+
+Set only the channels you use. Webhook URLs to give each platform (expose the port over HTTPS, for example with `cloudflared tunnel --url http://127.0.0.1:8787`):
+
+| Channel | Variables | Webhook URL |
+| --- | --- | --- |
+| Slack | `TLDR_SLACK_BOT_TOKEN` (scope `chat:write`), `TLDR_SLACK_SIGNING_SECRET`, `TLDR_SLACK_CHANNEL` | Interactivity Request URL: `https://<host>/slack/interactions` |
+| Telegram | `TLDR_TELEGRAM_BOT_TOKEN`, `TLDR_TELEGRAM_SECRET_TOKEN`, `TLDR_TELEGRAM_CHAT_ID`, optional `TLDR_TELEGRAM_ALLOWED_USER_IDS` | `setWebhook` to `https://<host>/telegram/webhook` with the same `secret_token` |
+| Discord | `TLDR_DISCORD_BOT_TOKEN`, `TLDR_DISCORD_PUBLIC_KEY`, `TLDR_DISCORD_CHANNEL_ID` | Interactions Endpoint URL: `https://<host>/discord/interactions` |
+| GitHub PRs | `TLDR_GITHUB_TOKEN` (issues + statuses write), `TLDR_GITHUB_WEBHOOK_SECRET` | Repo webhook, event "Issue comments": `https://<host>/github/webhook` |
+| GitLab MRs | `TLDR_GITLAB_TOKEN` (api), `TLDR_GITLAB_WEBHOOK_TOKEN`, optional `TLDR_GITLAB_URL` | Project webhook, "Comments": `https://<host>/gitlab/webhook` |
+
+Slack, Telegram and Discord get every decision in the default channel. GitHub and GitLab only get decisions the agent targets with `notify: ["github:owner/repo#12"]` or `notify: ["gitlab:group/project!7"]`; people decide there by commenting `/tldr choose b`. Only repo collaborators (GitHub) or Developer+ members (GitLab) are counted, and a `tldr/decision` commit status turns green when the decision is made.
 
 ---
 
@@ -216,7 +273,8 @@ To connect ChatGPT Developer Mode to your local server instead of `https://thetl
 
 - **Zero Audio/Image Disk Persistence**: `EphemeralSttEngine` and `EphemeralVisionEngine` process raw `Uint8Array` buffers in memory and zero-fill every byte inside `finally {}` (`purgeEphemeralBuffer`).
 - **Zero Context Leakage**: Side-queries during `LOCK` never mutate the parent agent transcript (`sideQueriesLeakedToMainAgent === 0`) and are purged upon `DECIDE`.
-- **Signed Async Callbacks**: `SlackBlockKitAdapter`, `GitHubPrGateAdapter`, and `GitLabMrGateAdapter` verify webhook HMAC-SHA256 signatures and tokens with constant-time `node:crypto.timingSafeEqual`.
+- **Signed Async Callbacks**: the channel gateway rejects any Slack (HMAC-SHA256), GitHub (HMAC-SHA256), Discord (Ed25519), Telegram (secret token) or GitLab (token) webhook that is not signed by the platform, using constant-time comparison.
+- **Human-only commits**: see [Only a person can decide](#only-a-person-can-decide).
 - **Right to Erasure & Portability**: `SqliteDecisionLedger.eraseWorkspace(workspace)` (GDPR Art. 17) hard-deletes all workspace rows, and `exportWorkspaceJson(workspace)` (Art. 20) produces portable JSON exports.
 
 ---

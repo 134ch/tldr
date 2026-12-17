@@ -3,6 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type {
+  CommitWithHash,
+  LockEnvelope,
   DecisionBrief,
   DecisionCommitPayload,
   LedgerDecisionRecord,
@@ -135,6 +137,43 @@ function cosineSimilarity(
  * Stores committed decision records per workspace, matches semantic precedents
  * using normalized word + char-3gram cosine similarity, and supports GDPR Art. 17 erasure.
  */
+export type LockStatus = 'pending' | 'committed' | 'cancelled';
+
+export interface StoredLock {
+  readonly lockId: string;
+  readonly workspace: string;
+  readonly envelope: LockEnvelope;
+  readonly sourceText?: string;
+  readonly approvalTokenHash: string;
+  readonly status: LockStatus;
+  readonly commit?: CommitWithHash;
+  readonly createdAtIso: string;
+  readonly decidedAtIso?: string;
+}
+
+function rowToStoredLock(row: Record<string, unknown>): StoredLock {
+  return {
+    lockId: String(row.lock_id),
+    workspace: String(row.workspace),
+    envelope: JSON.parse(String(row.envelope_json)) as LockEnvelope,
+    ...(row.source_text != null ? { sourceText: String(row.source_text) } : {}),
+    approvalTokenHash: String(row.approval_token_hash),
+    status: String(row.status) as LockStatus,
+    ...(row.commit_json != null ? { commit: JSON.parse(String(row.commit_json)) as CommitWithHash } : {}),
+    createdAtIso: String(row.created_at_iso),
+    ...(row.decided_at_iso != null ? { decidedAtIso: String(row.decided_at_iso) } : {}),
+  };
+}
+
+export interface ChannelPost {
+  readonly lockId: string;
+  readonly surface: string;
+  readonly target: string;
+  readonly externalId: string;
+  readonly extra?: Record<string, unknown>;
+  readonly settled?: boolean;
+}
+
 export class SqliteDecisionLedger {
   private readonly db: DatabaseSync;
   private closed = false;
@@ -144,6 +183,11 @@ export class SqliteDecisionLedger {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
+    // Several processes (MCP server, CLI, channel gateway) may share one ledger file.
+    this.db.exec('PRAGMA busy_timeout = 5000;');
+    if (dbPath !== ':memory:' && dbPath.trim() !== '') {
+      this.db.exec('PRAGMA journal_mode = WAL;');
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS decisions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -165,6 +209,27 @@ export class SqliteDecisionLedger {
       );
       CREATE INDEX IF NOT EXISTS idx_decisions_workspace ON decisions(workspace);
       CREATE INDEX IF NOT EXISTS idx_decisions_sha ON decisions(ledger_sha256);
+      CREATE TABLE IF NOT EXISTS locks (
+        lock_id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        envelope_json TEXT NOT NULL,
+        source_text TEXT,
+        approval_token_hash TEXT NOT NULL,
+        status TEXT NOT NULL,
+        commit_json TEXT,
+        created_at_iso TEXT NOT NULL,
+        decided_at_iso TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_locks_workspace_status ON locks(workspace, status);
+      CREATE TABLE IF NOT EXISTS channel_posts (
+        lock_id TEXT NOT NULL,
+        surface TEXT NOT NULL,
+        target TEXT NOT NULL,
+        external_id TEXT NOT NULL,
+        extra_json TEXT,
+        settled INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (lock_id, surface, target)
+      );
     `);
   }
 
@@ -339,8 +404,129 @@ export class SqliteDecisionLedger {
     );
   }
 
+  /** Persists a pending lock so any process sharing this ledger (CLI, channel gateway, MCP) can see and approve it. */
+  saveLock(
+    envelope: LockEnvelope,
+    workspace: string,
+    approvalTokenHash: string,
+    sourceText?: string
+  ): void {
+    this.assertOpen();
+    this.db
+      .prepare(
+        `INSERT INTO locks (lock_id, workspace, envelope_json, source_text, approval_token_hash, status, created_at_iso)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?)`
+      )
+      .run(
+        envelope.lockId,
+        workspace,
+        JSON.stringify(envelope),
+        sourceText ?? null,
+        approvalTokenHash,
+        envelope.createdAtIso
+      );
+  }
+
+  getLock(lockId: string): StoredLock | undefined {
+    this.assertOpen();
+    const row = this.db.prepare('SELECT * FROM locks WHERE lock_id = ?').get(lockId) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? rowToStoredLock(row) : undefined;
+  }
+
+  listLocks(workspace?: string, status?: LockStatus): StoredLock[] {
+    this.assertOpen();
+    const where: string[] = [];
+    const params: string[] = [];
+    if (workspace) {
+      where.push('workspace = ?');
+      params.push(workspace);
+    }
+    if (status) {
+      where.push('status = ?');
+      params.push(status);
+    }
+    const sql = `SELECT * FROM locks ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at_iso DESC LIMIT 200`;
+    const rows = this.db.prepare(sql).all(...params) as Record<string, unknown>[];
+    return rows.map(rowToStoredLock);
+  }
+
+  /**
+   * Atomically moves a lock from pending to committed/cancelled. Returns false if
+   * the lock was not pending (already decided by someone else).
+   */
+  closeLock(lockId: string, status: 'committed' | 'cancelled', commitJson: string | null): boolean {
+    this.assertOpen();
+    const result = this.db
+      .prepare(
+        `UPDATE locks SET status = ?, commit_json = ?, decided_at_iso = ?, source_text = NULL
+         WHERE lock_id = ? AND status = 'pending'`
+      )
+      .run(status, commitJson, new Date().toISOString(), lockId);
+    return Number(result.changes) === 1;
+  }
+
+  /** Records that a lock card was posted to a chat/PR surface (used by the channel gateway). */
+  recordChannelPost(post: ChannelPost): void {
+    this.assertOpen();
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO channel_posts (lock_id, surface, target, external_id, extra_json, settled)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(post.lockId, post.surface, post.target, post.externalId, post.extra ? JSON.stringify(post.extra) : null, post.settled ? 1 : 0);
+  }
+
+  listChannelPosts(lockId?: string, onlyUnsettled = false): ChannelPost[] {
+    this.assertOpen();
+    const where: string[] = [];
+    const params: string[] = [];
+    if (lockId) {
+      where.push('lock_id = ?');
+      params.push(lockId);
+    }
+    if (onlyUnsettled) where.push('settled = 0');
+    const rows = this.db
+      .prepare(`SELECT * FROM channel_posts ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`)
+      .all(...params) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      lockId: String(r.lock_id),
+      surface: String(r.surface),
+      target: String(r.target),
+      externalId: String(r.external_id),
+      ...(r.extra_json != null ? { extra: JSON.parse(String(r.extra_json)) as Record<string, unknown> } : {}),
+      settled: Number(r.settled) === 1,
+    }));
+  }
+
+  markChannelPostSettled(lockId: string, surface: string, target: string): void {
+    this.assertOpen();
+    this.db
+      .prepare('UPDATE channel_posts SET settled = 1 WHERE lock_id = ? AND surface = ? AND target = ?')
+      .run(lockId, surface, target);
+  }
+
+  /** Runs `fn` inside a single SQLite transaction. */
+  transaction<T>(fn: () => T): T {
+    this.assertOpen();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const out = fn();
+      this.db.exec('COMMIT');
+      return out;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
   eraseWorkspace(workspace: string): number {
     this.assertOpen();
+    this.db
+      .prepare('DELETE FROM channel_posts WHERE lock_id IN (SELECT lock_id FROM locks WHERE workspace = ?)')
+      .run(workspace);
+    this.db.prepare('DELETE FROM locks WHERE workspace = ?').run(workspace);
     const result = this.db
       .prepare('DELETE FROM decisions WHERE workspace = ?')
       .run(workspace);

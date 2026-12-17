@@ -1,4 +1,4 @@
-export type CliCommandName = 'init' | 'connect' | 'trim' | 'lock' | 'ledger' | 'mcp';
+export type CliCommandName = 'init' | 'connect' | 'trim' | 'lock' | 'ledger' | 'decide' | 'pending' | 'wait' | 'channels' | 'mcp';
 
 export interface CliCommandDefinition {
   readonly name: CliCommandName;
@@ -51,6 +51,26 @@ export const CLI_COMMANDS: readonly CliCommandDefinition[] = [
     summary:
       'Query, list, export, or GDPR-erase committed decisions in SQLite Decision Ledger or Cloud Relay.',
     flags: ['--query', '--workspace', '--threshold', '--db', '--relay', '--api-key', '--json']
+  },
+  {
+    name: 'decide',
+    summary: 'Approve a decision an agent is waiting on, as a person (interactive, or with --choose).',
+    flags: ['--choose', '--signer', '--db', '--workspace', '--json']
+  },
+  {
+    name: 'pending',
+    summary: 'List decisions waiting for a person.',
+    flags: ['--db', '--workspace', '--json']
+  },
+  {
+    name: 'wait',
+    summary: 'Block until a person decides a lock (for scripts and agents). Exit 0 when decided, 2 when still pending.',
+    flags: ['--timeout', '--db', '--workspace', '--json']
+  },
+  {
+    name: 'channels',
+    summary: 'Run the bot gateway that posts decisions to Slack, Telegram, Discord, GitHub PRs and GitLab MRs and takes the answers back.',
+    flags: ['--port', '--host', '--db', '--workspace']
   },
   {
     name: 'mcp',
