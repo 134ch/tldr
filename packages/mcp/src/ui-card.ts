@@ -9,6 +9,8 @@ export interface DecisionCardRenderOptions {
   readonly initialLock?: LockEnvelope;
   readonly enableHttpFallback?: boolean;
   readonly hostTheme?: HostTheme;
+  /** One-time approval token for the initial lock (standalone page only). */
+  readonly approvalToken?: string;
 }
 
 export function normalizeHostTheme(raw?: string | null): HostTheme {
@@ -46,6 +48,7 @@ function safeJsonEmbed(value: unknown): string {
 export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}): string {
   const initialLockJson = options.initialLock ? safeJsonEmbed(options.initialLock) : 'null';
   const httpFallbackFlag = options.enableHttpFallback ? 'true' : 'false';
+  const approvalTokenJson = options.approvalToken ? safeJsonEmbed(options.approvalToken) : 'null';
   const initialHostTheme: HostTheme = normalizeHostTheme(options.hostTheme ?? 'auto');
   const initialHostThemeJson = safeJsonEmbed(initialHostTheme);
 
@@ -705,6 +708,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
 
       var INITIAL_LOCK = ${initialLockJson};
       var ENABLE_HTTP_FALLBACK = ${httpFallbackFlag};
+      var INITIAL_APPROVAL_TOKEN = ${approvalTokenJson};
       var INITIAL_HOST_THEME = ${initialHostThemeJson};
 
       // Minimal valid 1x1 PNG (68 bytes) used for zero-byte purged ephemeral Vision transport on sample diagnostic preview.
@@ -764,6 +768,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         mediaStream: null,
         chunks: [],
         lastAttachmentSha256: undefined,
+        approvalToken: INITIAL_APPROVAL_TOKEN,
         hostTheme: INITIAL_HOST_THEME || 'auto',
         lastPreviewIsDiagnosticSvg: false
       };
@@ -1066,6 +1071,10 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         }
 
         if (data.method === 'ui/notifications/tool-result' && data.params) {
+          var meta = data.params._meta || (data.params.result && data.params.result._meta);
+          if (meta && meta['tldr/approval'] && typeof meta['tldr/approval'].token === 'string') {
+            state.approvalToken = meta['tldr/approval'].token;
+          }
           var hydrated = extractToolData(data.params);
           if (hydrated && hydrated.lock) {
             state.lock = hydrated.lock;
@@ -1089,6 +1098,11 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
               var ctxTheme = detectHostFromPayload(data.result);
               applyHostStyles(data.result);
               if (ctxTheme) applyHostTheme(ctxTheme);
+            }
+            if (data.result && data.result.isError) {
+              var errText = Array.isArray(data.result.content) && data.result.content[0] ? data.result.content[0].text : 'Tool error';
+              waiter.reject(new Error(errText));
+              return;
             }
             waiter.resolve(extractToolData(data.result));
           }
@@ -1120,6 +1134,7 @@ export function renderDecisionCardHtml(options: DecisionCardRenderOptions = {}):
         var args = {
           lockId: state.lock.lockId,
           selectedOptionId: optionId,
+          approvalToken: state.approvalToken || '',
           signer: 'human',
           channel: 'mcp-app'
         };

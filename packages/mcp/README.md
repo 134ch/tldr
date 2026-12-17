@@ -29,7 +29,10 @@ Model Context Protocol (`2025-03-26` + `MCP Apps SEP-1865`) server, host-adaptiv
 - **`tldr_trim`**: Distills raw prose or diffs into a 3-line `DecisionBrief` with options and speculative chips.
 - **`tldr_lock_decision`**: Accepts `rawText` or structured `{ decisionId, title, lines, options }` and returns `LockEnvelope` + `_meta.ui.resourceUri: 'ui://tldr/decision-card'`.
 - **`tldr_ask_in_lock`**: Answers `chip`, `stt` (`base64Audio`), or `vision` (`base64Image`) side-queries inside `LOCK` with zero main-thread leak and immediate `Uint8Array` zeroing.
-- **`tldr_decide_commit`**: Signs human choice, purges ephemeral queries, writes SHA-256 precedent to SQLite, and transitions to `RUN`.
+- **`tldr_await_decision`**: The agent waits here for the person's choice (`pending` / `committed` / `cancelled`). Uses MCP elicitation to ask the person directly when the client supports it (stdio).
+- **`tldr_decide_commit`**: Card only (`_meta.ui.visibility: ["app"]`). Commits the person's click; requires the one-time approval token that only the card receives in the lock result's `_meta`. Purges ephemeral queries, writes the SHA-256 precedent to SQLite, and transitions to `RUN`.
+
+In `--http` mode the server also serves `GET/POST /approve/<lockId>?t=<token>`, a plain approval page whose link is printed to the server's terminal for every new decision.
 - **`tldr_ledger_manage`**: Runs `lookup`, `list`, `export`, or GDPR Art. 17 `erase` on `SqliteDecisionLedger`.
 
 ## Client Snippets

@@ -386,7 +386,7 @@ test('E2E live MCP stdio server roundtrip: initialize -> ui resource -> lock -> 
       },
     });
     const lockResult = lockResp.result as {
-      _meta?: { ui?: { resourceUri?: string } };
+      _meta?: { ui?: { resourceUri?: string }; 'tldr/approval'?: { token: string } };
       structuredContent?: { lockId: string; brief: { options: Array<{ id: string; recommended?: boolean }> } };
       content: Array<{ text: string }>;
     };
@@ -418,6 +418,7 @@ test('E2E live MCP stdio server roundtrip: initialize -> ui resource -> lock -> 
       arguments: {
         lockId: lockData.lockId,
         selectedOptionId: chosenId,
+        approvalToken: lockResult._meta?.['tldr/approval']?.token,
         signer: '@mcp-reviewer',
         channel: 'mcp-app',
       },

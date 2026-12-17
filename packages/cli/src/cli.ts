@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   SqliteDecisionLedger,
   TldrDecisionRuntime,
+  resolveOption,
   trimProposal,
   type DecisionBrief,
   type DecisionOption,
@@ -105,7 +106,8 @@ const VALUE_FLAGS = new Set([
   'clipboard-image',
   'audio',
   'relay',
-  'api-key'
+  'api-key',
+  'timeout'
 ]);
 
 export function normalizeRelayBaseUrl(rawUrl: string): string {
@@ -316,6 +318,7 @@ export function buildMcpConfigSnippets(opts: {
   readonly httpPort?: number;
   readonly relayUrl?: string;
   readonly mcpServerPath?: string;
+  readonly apiKey?: string;
 }): McpConfigSnippets {
   const port = opts.httpPort ?? 3333;
   const relayBase = normalizeRelayBaseUrl(opts.relayUrl ?? DEFAULT_RELAY_URL);
@@ -329,7 +332,8 @@ export function buildMcpConfigSnippets(opts: {
     remoteMcpUrl,
     remote: {
       url: remoteMcpUrl,
-      claudeCodeCommand: `claude mcp add --transport http tldr ${remoteMcpUrl}`,
+      // Claude Code and Gemini send the workspace key as a header; Claude/ChatGPT connectors use OAuth instead.
+      claudeCodeCommand: `claude mcp add --transport http tldr ${remoteMcpUrl} --header "Authorization: Bearer ${opts.apiKey ?? 'tldr_wk_YOUR_KEY'}"`,
       claudeConnectorUrl: remoteMcpUrl,
       chatgptConnectorUrl: remoteMcpUrl,
       gemini: {
@@ -337,7 +341,7 @@ export function buildMcpConfigSnippets(opts: {
           'tldr-cloud': {
             httpUrl: remoteMcpUrl,
             headers: {
-              'X-TLDR-Workspace': opts.workspace
+              Authorization: `Bearer ${opts.apiKey ?? 'tldr_wk_YOUR_KEY'}`
             }
           }
         }
@@ -363,26 +367,7 @@ function resolveOptionSelection(
   options: readonly DecisionOption[],
   chooseArg: string
 ): DecisionOption {
-  const normalized = chooseArg.trim();
-  const exact = options.find((o) => o.id === normalized);
-  if (exact) return exact;
-
-  const caseInsensitive = options.find((o) => o.id.toLowerCase() === normalized.toLowerCase());
-  if (caseInsensitive) return caseInsensitive;
-
-  if (normalized.toLowerCase() === 'recommended') {
-    const rec = options.find((o) => o.recommended) ?? options[0];
-    if (rec) return rec;
-  }
-
-  const numericIdx = Number(normalized);
-  if (Number.isInteger(numericIdx) && numericIdx >= 1 && numericIdx <= options.length) {
-    const byNum = options[numericIdx - 1];
-    if (byNum) return byNum;
-  }
-
-  const validList = options.map((o, i) => `${i + 1}:${o.id}`).join(', ');
-  throw new Error(`Option '${chooseArg}' not found. Valid options: ${validList}`);
+  return resolveOption(options, chooseArg);
 }
 
 function detectImageMimeFromPath(filePath: string, bytes: Uint8Array): 'image/png' | 'image/jpeg' | 'image/webp' {
@@ -422,6 +407,10 @@ function formatUsage(): string {
     '  connect [--workspace <slug>] [--relay <url>] [--api-key <key>] [--region <weur>] [--channels <csv>] [--dir <targetDir>] [--json]',
     '  trim    <text> [--stdin] [--title <title>] [--workspace <slug>] [--relay <url>] [--api-key <key>] [--json]',
     '  lock    <text> [--stdin] [--choose <optionId>] [--ask <question>] [--image <path>] [--audio <path>] [--signer <handle>] [--db <sqlitePath>] [--relay <url>] [--api-key <key>] [--json]',
+    '  decide  <lockId> [--choose <a|b|1|optionId>] [--signer <handle>] [--db <sqlitePath>] [--json]   Approve a waiting decision as a person',
+    '  pending [--workspace <slug>] [--db <sqlitePath>] [--json]                                     List decisions waiting for a person',
+    '  wait    <lockId> [--timeout <seconds>] [--db <sqlitePath>] [--json]                           Block until a person decides (for scripts/agents)',
+    '  channels serve [--port <port>] [--host <host>] [--db <sqlitePath>] [--workspace <slug>]        Run the Slack/Telegram/Discord/GitHub/GitLab bot gateway',
     '  ledger  <list|lookup|export|erase> [--query <q>] [--workspace <w>] [--threshold <n>] [--db <sqlitePath>] [--relay <url>] [--api-key <key>] [--json]',
     '  mcp     [--http] [--port <port>] [--host <host>] [--db <sqlitePath>] [--workspace <slug>]',
     '',
@@ -1036,7 +1025,7 @@ async function handleLock(
     if (decisionId) trimOpts.decisionId = decisionId;
 
     const brief = await runtime.trim(rawText, trimOpts);
-    const lock = await runtime.lock(brief, 'cli-agent');
+    const lock = await runtime.lock(brief, 'cli-agent', { sourceText: rawText });
 
     let inquiry: Record<string, unknown> | undefined;
     let attachmentSha256: string | undefined;
@@ -1232,9 +1221,13 @@ async function handleLock(
       [
         `[LOCK] ${lock.brief.title} (${lock.lockId})`,
         ...lock.brief.lines.map((l) => `  • ${l}`),
-        ...lock.brief.options.map((o, i) => `  [${i + 1}] ${o.id} — ${o.label}`),
+        ...lock.brief.options.map(
+          (o, i) => `  [${String.fromCharCode(65 + i)}] ${o.label}${o.recommended ? ' (recommended)' : ''}`
+        ),
         ...(inquiry ? [`[IN-LOCK · 0 leaks] ${String(inquiry.answer ?? '')}`] : []),
-        `Re-run with --choose <optionId> to commit.`
+        '',
+        'Waiting for a person to decide. They can run:',
+        `  tldr decide ${lock.lockId} --choose a --signer @name${dbPath !== path.resolve(cwd, 'tldr-ledger.sqlite') ? ` --db ${dbPath}` : ''}`
       ].join('\n') + '\n'
     );
     return 0;
@@ -1467,6 +1460,190 @@ async function handleLedger(
   }
 }
 
+function openLocalRuntime(
+  cwd: string,
+  flags: Readonly<Record<string, string | boolean>>
+): { runtime: TldrDecisionRuntime; ledger: SqliteDecisionLedger; dbPath: string; workspace: string } {
+  const { dbPath, workspace } = resolveDbAndWorkspace(cwd, flags);
+  const ledger = new SqliteDecisionLedger(dbPath);
+  return { runtime: new TldrDecisionRuntime({ ledger, workspace }), ledger, dbPath, workspace };
+}
+
+/**
+ * `tldr decide <lockId>`: the person approves a decision an agent is waiting on.
+ * Runs in the person's terminal against the shared ledger file.
+ */
+async function handleDecide(
+  parsed: ParsedCliArgs,
+  cwd: string,
+  stdin: NodeJS.ReadableStream,
+  stdout: NodeJS.WritableStream,
+  stderr: NodeJS.WritableStream,
+  isTTY: boolean
+): Promise<number> {
+  const lockId = parsed.positionals[0];
+  if (!lockId) {
+    stderr.write('Usage: tldr decide <lockId> [--choose <a|1|optionId>] [--signer <handle>]\n');
+    return 1;
+  }
+  const { runtime, ledger } = openLocalRuntime(cwd, parsed.flags);
+  try {
+    const stored = runtime.getStoredLock(lockId);
+    if (!stored) {
+      stderr.write(`No decision '${lockId}' in this ledger. Check --db points at the same file the agent uses.\n`);
+      return 1;
+    }
+    if (stored.status !== 'pending') {
+      stderr.write(
+        `Decision '${lockId}' is already ${stored.status}${stored.commit ? ` (${stored.commit.chosenOption.label} by ${stored.commit.signer})` : ''}.\n`
+      );
+      return 1;
+    }
+    const signer = getStringFlag(parsed.flags, 'signer') ?? process.env.USER ?? 'cli-user';
+    let choice = getStringFlag(parsed.flags, 'choose');
+    const asJson = getBoolFlag(parsed.flags, 'json');
+    const brief = stored.envelope.brief;
+
+    if (!choice) {
+      if (!isTTY) {
+        stderr.write('tldr decide needs --choose when not run in an interactive terminal.\n');
+        return 1;
+      }
+      stdout.write(
+        [
+          `${brief.title} (${lockId})`,
+          ...brief.lines.map((l) => `  • ${l}`),
+          '',
+          ...brief.options.map(
+            (o, i) =>
+              `  [${String.fromCharCode(65 + i)}] ${o.label}${o.recommended ? ' (recommended)' : ''}\n      ${o.summary}`
+          ),
+          '',
+          'Choose a letter, "? <question>" to ask, or "q" to leave it pending:'
+        ].join('\n') + '\n'
+      );
+      const rl = createInterface({ input: stdin, output: stdout });
+      try {
+        for await (const line of rl) {
+          const input = line.trim();
+          if (!input) continue;
+          if (input === 'q' || input === 'quit') {
+            stdout.write('Left pending.\n');
+            return 0;
+          }
+          if (input.startsWith('?')) {
+            const ans = await runtime.askInLock(lockId, 'chip', input.slice(1).trim() || 'why');
+            stdout.write(`  ${ans.answer}\n`);
+            continue;
+          }
+          try {
+            resolveOption(brief.options, input);
+            choice = input;
+            break;
+          } catch (err) {
+            stdout.write(`${err instanceof Error ? err.message : String(err)}\n`);
+          }
+        }
+      } finally {
+        rl.close();
+      }
+      if (!choice) return 0;
+    }
+
+    const commit = await runtime.decide(lockId, choice, signer, 'cli');
+    if (asJson) {
+      stdout.write(`${JSON.stringify({ stage: 'RUN', commit }, null, 2)}\n`);
+    } else {
+      stdout.write(
+        `Decided: ${commit.chosenOption.label} (signed ${commit.signer}, ledger ${commit.ledgerSha256}). The agent will continue.\n`
+      );
+    }
+    return 0;
+  } finally {
+    ledger.close();
+  }
+}
+
+async function handlePending(
+  parsed: ParsedCliArgs,
+  cwd: string,
+  stdout: NodeJS.WritableStream
+): Promise<number> {
+  const { runtime, ledger } = openLocalRuntime(cwd, parsed.flags);
+  try {
+    const pending = runtime.listPending();
+    if (getBoolFlag(parsed.flags, 'json')) {
+      stdout.write(
+        `${JSON.stringify(
+          pending.map((p) => ({ lockId: p.lockId, title: p.envelope.brief.title, createdAtIso: p.createdAtIso, options: p.envelope.brief.options })),
+          null,
+          2
+        )}\n`
+      );
+      return 0;
+    }
+    if (pending.length === 0) {
+      stdout.write('Nothing waiting for a decision.\n');
+      return 0;
+    }
+    for (const p of pending) {
+      stdout.write(`${p.lockId}  ${p.envelope.brief.title}  (${p.createdAtIso})\n`);
+    }
+    stdout.write(`\nDecide with: tldr decide <lockId>\n`);
+    return 0;
+  } finally {
+    ledger.close();
+  }
+}
+
+async function handleWait(
+  parsed: ParsedCliArgs,
+  cwd: string,
+  stdout: NodeJS.WritableStream,
+  stderr: NodeJS.WritableStream
+): Promise<number> {
+  const lockId = parsed.positionals[0];
+  if (!lockId) {
+    stderr.write('Usage: tldr wait <lockId> [--timeout <seconds>]\n');
+    return 1;
+  }
+  const timeoutSec = Number(getStringFlag(parsed.flags, 'timeout') ?? '600');
+  const { runtime, ledger } = openLocalRuntime(cwd, parsed.flags);
+  try {
+    const result = await runtime.awaitDecision(lockId, {
+      timeoutMs: (Number.isFinite(timeoutSec) ? timeoutSec : 600) * 1000
+    });
+    if (getBoolFlag(parsed.flags, 'json')) {
+      stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else if (result.commit) {
+      stdout.write(`${result.commit.chosenOption.id}\t${result.commit.chosenOption.label}\t${result.commit.signer}\n`);
+    } else {
+      stdout.write(`${result.status}\n`);
+    }
+    return result.status === 'committed' ? 0 : 2;
+  } finally {
+    ledger.close();
+  }
+}
+
+async function handleChannels(
+  parsed: ParsedCliArgs,
+  cwd: string,
+  stdout: NodeJS.WritableStream,
+  stderr: NodeJS.WritableStream
+): Promise<number> {
+  if (parsed.positionals[0] !== 'serve') {
+    stderr.write('Usage: tldr channels serve [--port 8787] [--host 127.0.0.1] [--db <sqlitePath>]\n');
+    return 1;
+  }
+  const { runChannelGateway } = await import('../../channels/src/gateway.ts');
+  const { dbPath, workspace } = resolveDbAndWorkspace(cwd, parsed.flags);
+  const port = Number(getStringFlag(parsed.flags, 'port') ?? '8787');
+  const host = getStringFlag(parsed.flags, 'host') ?? '127.0.0.1';
+  await runChannelGateway({ dbPath, workspace, port, host, env: process.env, log: (m) => stdout.write(`${m}\n`) });
+  return 0;
+}
+
 export async function runCli(
   argv: readonly string[] = process.argv.slice(2),
   io: CliIo = {}
@@ -1501,6 +1678,14 @@ export async function runCli(
         return await handleLock(parsed, cwd, stdin, stdout, stderr, isTTY);
       case 'ledger':
         return await handleLedger(parsed, cwd, stdout, stderr);
+      case 'decide':
+        return await handleDecide(parsed, cwd, stdin, stdout, stderr, isTTY);
+      case 'pending':
+        return await handlePending(parsed, cwd, stdout);
+      case 'wait':
+        return await handleWait(parsed, cwd, stdout, stderr);
+      case 'channels':
+        return await handleChannels(parsed, cwd, stdout, stderr);
       case 'mcp': {
         const mcpArgs = [...parsed.rawSubArgs];
         const cfg = loadLocalConfig(cwd);

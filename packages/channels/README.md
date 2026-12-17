@@ -12,6 +12,10 @@ Zero external npm dependencies — built for native Node.js v22 TypeScript execu
 - **Telegram (`src/telegram.ts`)** — `TelegramInlineAdapter` (`sendMessage` with `reply_markup.inline_keyboard` callback buttons bounded to 64 UTF-8 bytes, voice-note inquiry caption reply builder with zero audio retention, `answerCallbackQuery`, and `editMessageText` commit payload)
 - **Discord (`src/discord.ts`)** — `DiscordComponentsAdapter` (Embed + ActionRow Buttons `type: 1` / `type: 2`, `flags: 64` ephemeral interaction response builder, and `type: 7` `UPDATE_MESSAGE` committed embed builder)
 
+## Bot gateway (`src/gateway.ts`)
+
+`ChannelGateway` turns the renderers into working bots: it posts each pending decision from the shared SQLite ledger, verifies the platform's webhook signature (Slack HMAC, Discord Ed25519, Telegram secret token, GitHub HMAC, GitLab token), commits the click or `/tldr choose b` comment as that person, and edits every posted card once the decision is made. Run it with `tldr channels serve`; the environment variables and webhook URLs are listed in the [main README](../../README.md#channels-slack-telegram-discord-github-gitlab).
+
 ## Quick Usage
 
 ```ts
