@@ -363,3 +363,23 @@ describe('TldrDecisionRuntime', () => {
     runtime.ledger.close();
   });
 });
+
+describe('trimProposal inline options', () => {
+  test('splits "Option A: ... Option B: ..." written on one line', () => {
+    const brief = trimProposal('Option A: Redis session index (2ms revoke). Option B: Stateless JWT (15m TTL).');
+    assert.equal(brief.options.length, 2);
+    assert.equal(brief.options[0]?.label, 'Redis session index (2ms revoke)');
+    assert.equal(brief.options[1]?.label, 'Stateless JWT (15m TTL)');
+  });
+
+  test('keeps leading context and the recommended marker', () => {
+    const brief = trimProposal(
+      'Pick a session store before merging PR #412. Option A: Redis session index, 2ms lookup, instant revoke (recommended). Option B: Stateless JWT with a 15 minute TTL, no lookup but revocation waits for expiry.'
+    );
+    assert.equal(brief.options.length, 2);
+    assert.equal(brief.options[0]?.label, 'Redis session index');
+    assert.equal(brief.options[0]?.recommended, true);
+    assert.equal(brief.options[1]?.label, 'Stateless JWT with a 15 minute TTL');
+    assert.match(brief.title, /session store/);
+  });
+});
