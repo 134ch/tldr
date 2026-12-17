@@ -41,6 +41,10 @@ const TITLE_BOILERPLATE_RE =
 const EXPLICIT_OPTION_PREFIX_RE =
   /^(?:[-*•]\s*)?(?:(\*\*|__)\s*)?(?:Option\s+[A-Za-z0-9]+|[A-D]\)|[1-4][.)])(?:\s*[:\-–—]?\s*\1\s*[:\-–—]?|\s*[:\-–—]?)\s*(.+)$/i;
 
+const INLINE_OPTION_MARKER_RE = /\bOption\s+[A-D1-4]\s*[:\-–—)]/gi;
+
+const INLINE_OPTION_SPLIT_RE = /(?=\bOption\s+[A-D1-4]\s*[:\-–—)])/i;
+
 const BULLET_LINE_RE = /^[-*•]\s+(.+)$/;
 
 const SECTION_LABEL_ONLY_RE = /^(?:options|choices|alternatives|proposals|recommendations)\s*:?$/i;
@@ -181,7 +185,7 @@ function makeLabelAndSummary(rawText: string, fallbackIndex: number): ParsedOpti
     .replace(/^\s*recommended\s*[:\-–—]\s*/i, '')
     .trim();
 
-  cleaned = normalizeSpaces(cleaned);
+  cleaned = normalizeSpaces(cleaned).replace(/\s+([.,;:!?])/g, '$1');
   if (!cleaned) {
     cleaned = `Option ${fallbackIndex} action`;
   }
@@ -195,6 +199,10 @@ function makeLabelAndSummary(rawText: string, fallbackIndex: number): ParsedOpti
   if (sepMatch?.[1] && sepMatch[2]) {
     label = truncateText(sepMatch[1], 48);
     summary = truncateText(sepMatch[2], 180);
+  } else if (/^[^,;]{3,48}[,;]/.test(cleaned)) {
+    // "Stateless JWT with a 15 minute TTL, no lookup" -> label up to the first clause break.
+    label = cleaned.split(/[,;]/)[0]!.trim();
+    summary = truncateText(cleaned, 180);
   } else {
     const words = cleaned.split(' ').filter(Boolean);
     const labelWords = words.slice(0, Math.min(5, words.length));
@@ -225,7 +233,21 @@ function extractLineOptions(proseLines: string[]): {
   const contextLines: string[] = [];
   const bulletLines: string[] = [];
 
-  for (const rawLine of proseLines) {
+  // "Option A: ... Option B: ..." written on one line is two options, not one.
+  const splitLines = proseLines.flatMap((rawLine) => {
+    const markers = rawLine.match(INLINE_OPTION_MARKER_RE) ?? [];
+    if (markers.length < 2) return [rawLine];
+    const startIdx = rawLine.search(INLINE_OPTION_MARKER_RE);
+    const head = rawLine.slice(0, startIdx).trim();
+    const parts = rawLine
+      .slice(startIdx)
+      .split(INLINE_OPTION_SPLIT_RE)
+      .map((part) => part.trim().replace(/[\s,;]+(?:or|and)?$/i, ''))
+      .filter(Boolean);
+    return head ? [head, ...parts] : parts;
+  });
+
+  for (const rawLine of splitLines) {
     const line = rawLine.trim();
     if (!line || SECTION_LABEL_ONLY_RE.test(line)) continue;
 
