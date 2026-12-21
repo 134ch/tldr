@@ -103,7 +103,7 @@ export interface LedgerDecisionRecord {
 
 export { trimProposal } from './trim.ts';
 export type { TrimProposalOptions } from './trim.ts';
-export { SqliteDecisionLedger } from './ledger.ts';
+export { SqliteDecisionLedger, defaultLedgerPath } from './ledger.ts';
 export { TldrDecisionRuntime, hashApprovalToken } from './runtime.ts';
 export type { TldrRuntimeOptions, LockOptions, AwaitDecisionResult } from './runtime.ts';
 export type { StoredLock, LockStatus, ChannelPost } from './ledger.ts';

@@ -11,6 +11,19 @@ import type {
   LedgerPrecedent,
 } from './index.ts';
 
+import { homedir } from 'node:os';
+import { join as joinPath } from 'node:path';
+
+/**
+ * Where the CLI and the MCP server keep decisions when no --db is given.
+ * One file per person, so a lock made by the MCP server shows up in `tldr pending`.
+ * Override with TLDR_DB.
+ */
+export function defaultLedgerPath(): string {
+  return process.env.TLDR_DB?.trim() || joinPath(homedir(), '.tldr', 'ledger.sqlite');
+}
+
+
 const STOPWORDS = new Set([
   'the',
   'a',
