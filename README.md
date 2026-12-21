@@ -1,115 +1,118 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/tldr-wordmark-dark.svg">
-    <img src="assets/tldr-wordmark.svg" alt="TLDR" width="320">
+    <img src="assets/tldr-wordmark.svg" alt="TLDR" width="240">
   </picture>
 </p>
 
-<h3 align="center">Your agent wrote 800 words. You needed one click.</h3>
+# TLDR
 
-<p align="center">
-  Coding agents bury the decision you need to make inside a long reply.<br>
-  TLDR puts it on a short card with 2 to 4 options, and your agent waits until you pick one.
-</p>
+TLDR is an MCP server and Claude Code plugin that makes an agent stop and wait for a person at decision points. The agent sends 2 to 4 options, you answer in a form, and the answer is saved in a local SQLite log that the agent can search later.
 
-<p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#tldr-vs-askuserquestion">Compare</a> ·
-  <a href="#use-it-with-your-tools">Your tools</a> ·
-  <a href="#roadmap">Roadmap</a> ·
-  <a href="#faq">FAQ</a> ·
-  <a href="https://thetldr.app">Website</a>
-</p>
+It runs on Node.js 22.23.5 or newer with no npm dependencies. License: Apache-2.0. For a visual demo, see [thetldr.app](https://thetldr.app).
 
-## Install
+**On this page:** [Quick start](#quick-start) · [Answer a decision](#answer-a-decision) · [What happens under the hood](#what-happens-under-the-hood) · [Other clients](#other-clients) · [Configuration](#configuration) · [Limits](#known-limits) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
-TLDR is a free Claude Code plugin. Run these 2 commands inside Claude Code:
+## Quick start
 
-```text
-/plugin marketplace add 134ch/tldr
-/plugin install tldr@tldr
-```
+1. Install the plugin inside Claude Code:
 
-Or from your shell:
+   ```text
+   /plugin marketplace add 134ch/tldr
+   /plugin install tldr@tldr
+   ```
+
+2. Ask for a decision, to check that it works:
+
+   ```text
+   Use TLDR to ask me: Redis or JWT for sessions?
+   ```
+
+3. Claude Code shows a form with content like this, and Claude waits:
+
+   ```text
+   Decision needed: Pick a session store
+   Login sessions need to be revocable.
+   This touches src/auth/session.ts only.
+   You can switch later, but users would sign in again.
+
+   A. Redis session index (recommended): 2 ms lookup, instant sign-out everywhere.
+   B. Stateless JWT: No extra service, sign-out waits up to 15 minutes.
+
+   Your choice:                      A. Redis session index
+   Ask first (optional):
+   Note with your choice (optional):
+   ```
+
+After that you don't need to mention TLDR. The plugin includes a [skill file](skills/tldr/SKILL.md) that tells Claude when to ask: schema changes, new dependencies, deletes, and anything touching auth, production or billing. It also tells Claude to skip naming and formatting. Edit that file in a fork if you want different rules.
+
+To update, run `claude plugin update tldr@tldr`. To remove it, run `claude plugin uninstall tldr@tldr`.
+
+## Answer a decision
+
+| You want to | In the Claude Code form |
+| --- | --- |
+| Take the recommended option | Accept. It is already selected |
+| Take another option | Change **Your choice**, then Accept |
+| Ask something first | Fill in **Ask first** and Accept. Nothing is decided. Claude replies in the chat and the form comes back |
+| Send an instruction with your choice | Fill in **Note**. Claude receives it and it is saved with the decision |
+| Show a screenshot | Press Esc, paste the image in the chat and ask. Claude replies, then asks again |
+
+If your client can't show forms, answer from a second terminal. This needs a [clone of the repo](#other-clients):
 
 ```bash
-claude plugin marketplace add 134ch/tldr && claude plugin install tldr@tldr
+node ~/tldr/packages/cli/src/cli.ts pending
+node ~/tldr/packages/cli/src/cli.ts decide <LOCK_ID>
 ```
 
-Then try it:
+In `--http` mode the server also prints a link to a page where you can answer in the browser:
 
-```text
-Use TLDR to ask me: Redis or JWT for sessions?
+<img src="assets/decision-page.png" alt="Browser page for one decision, with fields for name and note, three options, and a box to ask the agent first" width="420">
+
+## What happens under the hood
+
+The agent calls 2 tools, one to open the decision and one to wait for it. Your answer goes from the form to the server, so the model can't fill it in.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant T as TLDR server
+    participant P as You
+    A->>T: tldr_ledger_manage (lookup)
+    T-->>A: earlier decision, if one is similar
+    A->>T: tldr_lock_decision (title, options)
+    T-->>A: lockId
+    A->>T: tldr_await_decision (lockId)
+    T->>P: form, browser page, chat or PR comment
+    opt You ask first
+        P->>T: question
+        T-->>A: status "question"
+        A->>P: answer in the chat
+        A->>T: tldr_await_decision (lockId)
+    end
+    P->>T: choice and note
+    T->>T: save to SQLite
+    T-->>A: status "committed", choice and note
 ```
 
-You need Claude Code and **Node.js 22.23.5 or newer**. You don't need an account or an API key. For Claude Desktop, ChatGPT, Gemini, Slack or GitHub, see [Use it with your tools](#use-it-with-your-tools).
+Every saved decision has the options, your choice, your note, who answered, the time and a SHA-256 receipt. To read the log, run `node ~/tldr/packages/cli/src/cli.ts ledger list`.
 
-<p align="center">
-  <img src="assets/decision-page.png" alt="A TLDR decision in the browser: three session store options with Redis recommended, a note field, and a box to ask the agent first" width="520">
-</p>
-<p align="center"><sub>The browser version of the card. In Claude Code it is a form in your terminal.</sub></p>
+Claude Code's built-in `AskUserQuestion` still works next to TLDR. It has no separate question field and no decision log, which are the 2 reasons this project exists.
 
-## Why we built it
+## Other clients
 
-When an agent asks you something at the end of a long reply, it is easy to skim, say "sounds good", and find out later what you agreed to. TLDR separates the decision from the reply and holds the agent until you answer.
-
-With TLDR installed:
-
-- You can ask a question or paste a screenshot first. The card stays open until you choose.
-- Each decision is saved with your name, the time and any note. The plugin has your agent check that log before it asks you something similar.
-- Options that are hard to undo can carry a label, such as a migration that drops a column.
-- You can answer in the terminal, the browser, Slack, Discord, Telegram, or in a pull request comment.
-
-## How it works
-
-1. **Trim.** Your agent reaches a choice you should make and writes it up as a short card.
-2. **Lock.** It waits. You can ask it questions in the meantime.
-3. **Decide.** You choose an option. The recommended one is already selected, and you can add a note.
-4. **Run.** Your agent gets your choice and carries on.
-
-In Claude Code the card is a form in your terminal:
-
-| You want to | Do this |
-| --- | --- |
-| Go with the recommendation | Accept the form |
-| Pick something else | Change *Your choice*, then Accept |
-| Ask a question first | Type it in *Ask first* and Accept. Your agent answers and the form comes back |
-| Add an instruction | Type it in *Note*. It is saved with the decision |
-| Show a screenshot | Press Esc, paste it in the chat and ask. Your agent answers, then asks again |
-
-The plugin tells Claude to ask about things like schema changes, new dependencies and anything hard to undo, and to skip naming and formatting. You don't need to edit `CLAUDE.md`.
-
-## TLDR vs AskUserQuestion
-
-Claude Code already has a built-in question prompt. It works well for small questions, and it stays installed next to TLDR.
-
-| | AskUserQuestion | TLDR |
-| --- | --- | --- |
-| Ask something before deciding | Text typed in "Other" is sent as your answer | *Ask first* keeps the decision open |
-| Screenshots | Text only | Paste one and your agent reads it |
-| Where you can answer | The session that asked | Terminal, browser, Slack, Discord, Telegram, GitHub, GitLab |
-| Next session | Nothing carried over | Agent checks the decision log first |
-| Record | The chat transcript | Name, time, note and a SHA-256 receipt in SQLite |
-
-## Use it with your tools
-
-| Tool | How to connect |
-| --- | --- |
-| **Claude Code** | [Install the plugin](#install) |
-| **Claude Desktop, Gemini CLI, Antigravity** | Clone the repo and add the local MCP server. [Setup](#connect-other-ai-apps) |
-| **ChatGPT, Claude.ai** | They run in the cloud, so put a tunnel in front of the local server, or use TLDR Cloud early access. [Setup](#connect-other-ai-apps) |
-| **Slack, Discord, Telegram** | Run the bot gateway with your own bot. [Setup](#connect-slack-discord-telegram-github-and-gitlab) |
-| **GitHub PRs, GitLab MRs** | Same gateway. Comment `/tldr choose a` to decide. [Setup](#connect-slack-discord-telegram-github-and-gitlab) |
-| **Any terminal or script** | Use the CLI. [Commands](#use-the-command-line) |
-
-Everything except the plugin starts with a clone. There is nothing to `npm install`:
+Everything except the plugin runs from a clone. There is no `npm install` step.
 
 ```bash
 git clone https://github.com/134ch/tldr ~/tldr
 ```
 
-### Connect other AI apps
+| Client | What to run |
+| --- | --- |
+| Claude Desktop, Gemini CLI, Antigravity | Local MCP server over stdio |
+| ChatGPT, Claude.ai | The same server with `--http`, behind an HTTPS tunnel. They run in the cloud and can't reach your laptop directly |
+| Slack, Discord, Telegram, GitHub, GitLab | The gateway, `tldr channels serve`, with your own bot or token |
+| Scripts and CI | The CLI |
 
 <details>
 <summary><b>Claude Desktop, Gemini, ChatGPT, and the hosted server</b></summary>
@@ -226,8 +229,6 @@ Run the local server with `--db <path>` (the CLI's `tldr mcp` does this from `tl
 
 </details>
 
-### Connect Slack, Discord, Telegram, GitHub and GitLab
-
 <details>
 <summary><b>Run the bot gateway</b></summary>
 
@@ -256,8 +257,6 @@ Slack, Telegram and Discord get every decision in the default channel. GitHub an
 To hold a merge until someone decides, make `tldr/decision` a required status check in your branch rules.
 
 </details>
-
-### Use the command line
 
 <details>
 <summary><b>All CLI commands</b></summary>
@@ -327,17 +326,17 @@ node packages/cli/src/cli.ts ledger list --workspace acme-eng --relay https://th
 
 </details>
 
-## Only you can approve
+## Configuration
 
-TLDR's tools let an agent ask for a decision and wait for it. They don't let it approve one: that takes a one-time token sent to the card and never to the model, or a person answering in the form, the terminal or a connected channel.
+| Variable | What it does | Default |
+| --- | --- | --- |
+| `TLDR_DB` | Path of the decision log | `~/.tldr/ledger.sqlite` |
+| `TLDR_ASK_MODEL` | Set to `anthropic` to let a model answer questions inside a card. Needs `ANTHROPIC_API_KEY` | Off |
+| `TLDR_ASK_MODEL_ID` | Model for those answers | `claude-haiku-5-5` |
 
-One limit to know: an agent with a shell on your machine could run `tldr decide` itself or edit the decision file. If that matters to you, keep TLDR and its file somewhere the agent can't write.
+The gateway has its own variables, listed under **Run the bot gateway** above.
 
-## Privacy
-
-TLDR runs on your machine and sends nothing out by default. It only talks to the network if you connect a channel, use the hosted server, set your own speech or image endpoint, or turn on model-written answers with `TLDR_ASK_MODEL`. Your AI agent still talks to its own provider as usual, including any question or screenshot you send it.
-
-Decisions are saved in `~/.tldr/ledger.sqlite`. Set `TLDR_DB` to move it.
+By default the server makes no network calls. It does when you run the gateway, use `--relay` or the hosted server, or set `TLDR_ASK_MODEL`. Your agent still sends its own traffic to its provider, including any question or screenshot you give it.
 
 <details>
 <summary><b>Security and GDPR details</b></summary>
@@ -347,40 +346,48 @@ Decisions are saved in `~/.tldr/ledger.sqlite`. Set `TLDR_DB` to move it.
 - **Images and audio are not saved**: `EphemeralSttEngine` and `EphemeralVisionEngine` process raw `Uint8Array` buffers in memory and zero-fill every byte inside `finally {}` (`purgeEphemeralBuffer`).
 - **Card questions stay in the card**: quick questions answered inside a card come from the proposal text and are deleted when you decide. Questions you send with *Ask first* go to your agent, because it is the one answering.
 - **Signed Async Callbacks**: the channel gateway rejects any Slack (HMAC-SHA256), GitHub (HMAC-SHA256), Discord (Ed25519), Telegram (secret token) or GitLab (token) webhook that is not signed by the platform, using constant-time comparison.
-- **Human-only commits**: see [Only you can approve](#only-you-can-approve).
+- **Human-only commits**: see [Who can approve](#who-can-approve).
 - **Right to Erasure & Portability**: `SqliteDecisionLedger.eraseWorkspace(workspace)` (GDPR Art. 17) hard-deletes all workspace rows, and `exportWorkspaceJson(workspace)` (Art. 20) produces portable JSON exports.
 
 To let a model write the answers inside a card, set `TLDR_ASK_MODEL=anthropic` and `ANTHROPIC_API_KEY` before starting the server (optional `TLDR_ASK_MODEL_ID`, default `claude-haiku-5-5`). It sees only the card and the proposal text.
 
 </details>
 
+## Who can approve
+
+The agent has no tool that approves a decision. `tldr_decide_commit` needs a one-time token that goes to the card's UI and is left out of what the model sees. The other ways to answer are the client's form, the CLI, the browser page and signed webhooks from a channel.
+
+> [!WARNING]
+> An agent with a shell on the same machine can run `tldr decide` or edit the SQLite file. If you need to rule that out, run TLDR where the agent can't write.
+
+## Known limits
+
+- Audio isn't transcribed out of the box. `packages/stt-vision` accepts audio, and you have to connect your own speech endpoint in code.
+- Screenshots are read by your agent, through the chat or the browser page. The image box inside the MCP card only checks the file.
+- On GitHub and GitLab you answer with a comment, `/tldr choose a`. To block a merge, make `tldr/decision` a required status check.
+- There is no npm package yet.
+
 ## Roadmap
 
-<p align="center">
-  <img src="assets/roadmap.png" alt="TLDR roadmap in three stages: shipped, next, and TLDR Cloud" width="900">
-</p>
+```mermaid
+flowchart LR
+    subgraph done["Done, in this repo"]
+        direction TB
+        d1["Claude Code plugin"] ~~~ d2["Ask first, notes, screenshots"] ~~~ d3["Searchable decision log"] ~~~ d4["Slack, Discord, Telegram,<br>GitHub, GitLab gateway"]
+    end
+    subgraph next["Next, no date yet"]
+        direction TB
+        n1["npm package"] ~~~ n2["Skill for Claude.ai"]
+    end
+    subgraph cloud["TLDR Cloud, early access"]
+        direction TB
+        c1["Shared team log"] ~~~ c2["One-click chat apps"] ~~~ c3["Voice questions"]
+    end
+    done ==> next
+    done -.-> cloud
+```
 
-Everything under Shipped is in this repo today. The items under Next have no date yet.
-
-- **Shipped, free:** Claude Code plugin, ask first, notes and screenshots, a decision log your agent checks first, Slack, Discord and Telegram bots, GitHub and GitLab checks.
-- **Next, free:** npm package, a skill for Claude.ai chats.
-- **TLDR Cloud, early access:** hosted for you, one-click apps, one decision log for the team, voice questions. [Join the waitlist](https://thetldr.app/#cloud).
-
-Want something moved up? [Open an issue](https://github.com/134ch/tldr/issues).
-
-## FAQ
-
-**Is it really free?** Yes. Everything in this repo is Apache-2.0. TLDR Cloud will be for teams who want it hosted.
-
-**Which models does it work with?** Any of them. TLDR sits between your agent and you.
-
-**Does it replace AskUserQuestion?** No. Both stay available, and the plugin tells Claude when to use TLDR.
-
-**Is it on npm?** Not yet. The plugin installs straight from GitHub, and the rest runs from a clone.
-
-**Can I use voice?** Not out of the box in the free version. To transcribe audio you need your own speech endpoint or TLDR Cloud early access.
-
-**How do I update or remove it?** Run `claude plugin update tldr@tldr` or `claude plugin uninstall tldr@tldr`.
+TLDR Cloud is the hosted version, and it has a [waitlist](https://thetldr.app/#cloud). To ask for something else, [open an issue](https://github.com/134ch/tldr/issues).
 
 ## Contributing
 
@@ -389,7 +396,7 @@ git clone https://github.com/134ch/tldr && cd tldr
 npm test
 ```
 
-There are no runtime dependencies and no build step. Tests use Node's built-in runner.
+The tests use Node's built-in runner, and there is no build step.
 
 | Package | What it does |
 | --- | --- |
@@ -401,4 +408,4 @@ There are no runtime dependencies and no build step. Tests use Node's built-in r
 
 ## License
 
-[Apache-2.0](LICENSE). You can use it at work, fork it, or ship it in your own product.
+[Apache-2.0](LICENSE)
