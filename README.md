@@ -58,6 +58,46 @@ To use an LLM for these answers, set `TLDR_ASK_MODEL=anthropic` and `ANTHROPIC_A
 
 ---
 
+## Install and use (free, self-hosted)
+
+Everything below runs on your machine. No account, no API key. Needs **Node.js >= 22.23.5**.
+
+**Which clients work?** TLDR's free server runs on your computer, so it works with agents that run on your computer: **Claude Code**, Claude Desktop and other local MCP clients (Gemini CLI, Antigravity). **Claude.ai, ChatGPT and Gemini in the browser run in the provider's cloud and cannot reach your laptop.** For those, either tunnel the local server (see the ChatGPT section below) or use TLDR Cloud.
+
+### Claude Code, step by step
+
+```bash
+# 1. Install once
+git clone https://github.com/134ch/tldr ~/tldr
+claude mcp add tldr --scope user -- node ~/tldr/packages/mcp/src/server.ts
+```
+
+2. **Tell Claude when to use it.** Claude Code reads `CLAUDE.md` (in your project root, or `~/.claude/CLAUDE.md` for every project). Paste:
+
+   ```text
+   When you need me to choose between options, call tldr_lock_decision,
+   then tldr_await_decision, and wait for my answer. Never choose for me.
+   ```
+
+   (`CLAUDE.md` is only for Claude Code. Claude.ai and ChatGPT have no such file: put the same text in the project or custom instructions there.)
+
+3. **Try it.** In Claude Code type: `Use TLDR to ask me: Redis or JWT for sessions?`
+   Claude calls `tldr_lock_decision`, then `tldr_await_decision`, and stops.
+
+4. **Answer.** If your client supports MCP elicitation it asks you directly. Otherwise, in a second terminal:
+
+   ```bash
+   node ~/tldr/packages/cli/src/cli.ts pending
+   node ~/tldr/packages/cli/src/cli.ts decide <lockId>
+   # Decided: Redis index (signed cli-user, ledger 40a4684f2c78). The agent will continue.
+   ```
+
+   Claude gets your choice and carries on. With `--http` mode you can also decide in the browser at the `/approve/<lockId>?t=...` link the server prints.
+
+Decisions are saved in `~/.tldr/ledger.sqlite` (override with `TLDR_DB` or `--db`). The CLI and the MCP server share that file, so decisions persist across restarts and `tldr pending` sees what the MCP server locked. Look back with `node ~/tldr/packages/cli/src/cli.ts ledger list`.
+
+---
+
 ## Quick Start & Testing
 
 Requires **Node.js `>= 22.23.5`** (no `npm install` needed for runtime dependencies).
@@ -78,7 +118,7 @@ node --test 'packages/*/test/*.test.ts' 'test/*.test.ts'
 
 ## CLI Usage (`@134ch/tldr`)
 
-Run directly with Node 22 via [`packages/cli/src/cli.ts`](packages/cli/src/cli.ts) (or via the `tldr` bin when linked/installed). Omitting `--relay` runs **100% locally** against your own SQLite ledger with zero external network calls.
+Run directly with Node 22 via [`packages/cli/src/cli.ts`](packages/cli/src/cli.ts) (or via the `tldr` bin when linked/installed). Omitting `--relay` runs **100% locally** against your own SQLite ledger (default `~/.tldr/ledger.sqlite`) with zero external network calls.
 
 ### Local-First Mode (Apache-2.0, Zero Cloud Egress)
 
@@ -209,7 +249,7 @@ Add to `~/.gemini/settings.json` (Gemini CLI) or `~/.gemini/antigravity/mcp_conf
 Or register in Claude Code with one command:
 
 ```bash
-claude mcp add tldr -- node /ABSOLUTE/PATH/TO/tldr/packages/mcp/src/server.ts
+claude mcp add tldr --scope user -- node /ABSOLUTE/PATH/TO/tldr/packages/mcp/src/server.ts
 ```
 
 #### 3. ChatGPT (Local Streamable HTTP `--http --port 3333`)
