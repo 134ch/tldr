@@ -1,0 +1,11 @@
+{
+  "name": "tldr",
+  "owner": { "name": "134ch" },
+  "plugins": [
+    {
+      "name": "tldr",
+      "source": "./",
+      "description": "Decision cards for Claude Code: the agent stops at real forks, you pick one option, and the choice is remembered."
+    }
+  ]
+}
