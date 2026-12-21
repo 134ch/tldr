@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 
 import {
   SqliteDecisionLedger,
+  defaultLedgerPath,
   TldrDecisionRuntime,
   type DecisionBrief,
   type DecisionOption,
@@ -330,7 +331,7 @@ function normalizeStructuredBrief(args: Record<string, unknown>): DecisionBrief 
   const rawLines = Array.isArray(args.lines) ? args.lines.map((l) => String(l).trim()).filter(Boolean) : [];
   const line1 = rawLines[0] ?? title;
   const line2 = rawLines[1] ?? 'Select one option below to unblock execution.';
-  const line3 = rawLines[2] ?? 'Use chips, voice, or Ctrl+V screenshot inside the card for zero-leak context.';
+  const line3 = rawLines[2] ?? 'Your choice is saved to the decision ledger.';
   const lines: readonly [string, string, string] = [line1, line2, line3];
 
   const rawOptions = Array.isArray(args.options) ? args.options : [];
@@ -1521,7 +1522,7 @@ export async function runMcpServerCli(argv: readonly string[] = process.argv.sli
         })
       : undefined;
   const serverOpts: McpServerOptions = {
-    ...(flags.dbPath !== undefined ? { dbPath: flags.dbPath } : {}),
+    dbPath: flags.dbPath ?? defaultLedgerPath(),
     ...(flags.workspace !== undefined ? { workspace: flags.workspace } : {}),
     ...(answerFn ? { answerFn } : {}),
     // stderr is the person's terminal, not the model's context.

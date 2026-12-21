@@ -174,6 +174,18 @@ function analyzeDiffAndProse(rawInput: string): DiffSummary {
   };
 }
 
+/** Index of the first "," or ";" that is not inside parentheses or brackets, or -1. */
+function firstClauseBreak(text: string): number {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '(' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (ch === ',' || ch === ';')) return i;
+  }
+  return -1;
+}
+
 function makeLabelAndSummary(rawText: string, fallbackIndex: number): ParsedOptionCandidate {
   const recommendedHint =
     RECOMMENDED_TAG_RE.test(rawText) ||
@@ -181,6 +193,8 @@ function makeLabelAndSummary(rawText: string, fallbackIndex: number): ParsedOpti
 
   let cleaned = stripMarkdownWrapper(rawText)
     .replace(/\(\s*(?:recommended|preferred|default)\s*\)/gi, '')
+    // "(recommended, 2ms)" -> "(2ms)": drop the tag but keep the detail.
+    .replace(/\(\s*(?:recommended|preferred|default)\s*[,;]\s*([^)]*)\)/gi, '($1)')
     .replace(/\[\s*(?:recommended|preferred|default)\s*\]/gi, '')
     .replace(/^\s*recommended\s*[:\-–—]\s*/i, '')
     .trim();
@@ -199,9 +213,10 @@ function makeLabelAndSummary(rawText: string, fallbackIndex: number): ParsedOpti
   if (sepMatch?.[1] && sepMatch[2]) {
     label = truncateText(sepMatch[1], 48);
     summary = truncateText(sepMatch[2], 180);
-  } else if (/^[^,;]{3,48}[,;]/.test(cleaned)) {
-    // "Stateless JWT with a 15 minute TTL, no lookup" -> label up to the first clause break.
-    label = cleaned.split(/[,;]/)[0]!.trim();
+  } else if (firstClauseBreak(cleaned) >= 3 && firstClauseBreak(cleaned) <= 48) {
+    // "Stateless JWT with a 15 minute TTL, no lookup" -> label up to the first clause break
+    // that is not inside parentheses.
+    label = cleaned.slice(0, firstClauseBreak(cleaned)).trim();
     summary = truncateText(cleaned, 180);
   } else {
     const words = cleaned.split(' ').filter(Boolean);

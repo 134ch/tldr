@@ -1,0 +1,9 @@
+{
+  "name": "tldr",
+  "version": "0.1.0",
+  "description": "Decision cards for Claude Code: the agent stops at real forks, you pick one option, and the choice is remembered. Free and open source (Apache-2.0).",
+  "author": { "name": "134ch" },
+  "homepage": "https://thetldr.app",
+  "repository": "https://github.com/134ch/tldr",
+  "license": "Apache-2.0"
+}

@@ -383,3 +383,11 @@ describe('trimProposal inline options', () => {
     assert.match(brief.title, /session store/);
   });
 });
+
+test('trimProposal keeps commas inside parentheses out of option labels', () => {
+  const brief = trimProposal('Option A: Redis session index (recommended, 2ms). Option B: Stateless JWT, 15 min TTL.');
+  assert.equal(brief.options[0]!.label, 'Redis session index (2ms)');
+  assert.equal(brief.options[0]!.recommended, true);
+  assert.equal(brief.options[1]!.label, 'Stateless JWT');
+  assert.ok(!brief.title.includes('(recommended vs'));
+});

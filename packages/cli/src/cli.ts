@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   SqliteDecisionLedger,
+  defaultLedgerPath,
   TldrDecisionRuntime,
   resolveOption,
   trimProposal,
@@ -224,7 +225,7 @@ function resolveDbAndWorkspace(
     dbPath =
       config.ledgerPath === ':memory:' ? ':memory:' : path.resolve(cwd, config.ledgerPath);
   } else {
-    dbPath = path.resolve(cwd, 'tldr-ledger.sqlite');
+    dbPath = defaultLedgerPath();
   }
 
   return {
@@ -1227,7 +1228,7 @@ async function handleLock(
         ...(inquiry ? [`[IN-LOCK · 0 leaks] ${String(inquiry.answer ?? '')}`] : []),
         '',
         'Waiting for a person to decide. They can run:',
-        `  tldr decide ${lock.lockId} --choose a --signer @name${dbPath !== path.resolve(cwd, 'tldr-ledger.sqlite') ? ` --db ${dbPath}` : ''}`
+        `  tldr decide ${lock.lockId} --choose a --signer @name${dbPath !== defaultLedgerPath() ? ` --db ${dbPath}` : ''}`
       ].join('\n') + '\n'
     );
     return 0;
