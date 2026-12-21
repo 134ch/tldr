@@ -1005,6 +1005,7 @@ export class McpServerHandler {
     const lock = this.runtime.getLock(lockId);
     if (!lock) return undefined;
     const opts = lock.brief.options;
+    const recommended = opts.find((o) => o.recommended);
     const result = (await this.requestClient('elicitation/create', {
       message: [
         `Decision needed: ${lock.brief.title}`,
@@ -1021,7 +1022,9 @@ export class McpServerHandler {
             type: 'string',
             title: 'Your choice',
             enum: opts.map((o) => o.id),
-            enumNames: opts.map((o, i) => `${String.fromCharCode(65 + i)}. ${o.label}`)
+            enumNames: opts.map((o, i) => `${String.fromCharCode(65 + i)}. ${o.label}`),
+            // Pre-select the recommended option so the person can accept it in one step.
+            ...(recommended ? { default: recommended.id } : {})
           }
         },
         required: ['choice']
