@@ -70,8 +70,6 @@ export interface McpConfigSnippets {
   readonly gemini: Record<string, unknown>;
   readonly claudeDesktop: Record<string, unknown>;
   readonly claudeCodeCommand: string;
-  readonly chatgptHttpUrl: string;
-  readonly chatgptLaunchCommand: string;
 }
 
 interface RelaySettings {
@@ -316,12 +314,10 @@ async function relayRequest<T = Record<string, unknown>>(
 export function buildMcpConfigSnippets(opts: {
   readonly workspace: string;
   readonly ledgerPath: string;
-  readonly httpPort?: number;
   readonly relayUrl?: string;
   readonly mcpServerPath?: string;
   readonly apiKey?: string;
 }): McpConfigSnippets {
-  const port = opts.httpPort ?? 3333;
   const relayBase = normalizeRelayBaseUrl(opts.relayUrl ?? DEFAULT_RELAY_URL);
   const remoteMcpUrl = `${relayBase}/mcp`;
   const localServerPath = opts.mcpServerPath ?? DEFAULT_LOCAL_MCP_SERVER_PATH;
@@ -358,9 +354,7 @@ export function buildMcpConfigSnippets(opts: {
         tldr: serverDef
       }
     },
-    claudeCodeCommand: `claude mcp add tldr -- node ${localServerPath} --workspace ${opts.workspace} --db ${opts.ledgerPath}`,
-    chatgptHttpUrl: `http://127.0.0.1:${port}/mcp`,
-    chatgptLaunchCommand: `tldr mcp --http --port ${port} --workspace ${opts.workspace} --db ${opts.ledgerPath}`
+    claudeCodeCommand: `claude mcp add tldr -- node ${localServerPath} --workspace ${opts.workspace} --db ${opts.ledgerPath}`
   };
 }
 
@@ -525,9 +519,8 @@ async function handleInit(
       JSON.stringify(mcpSnippets.claudeDesktop, null, 2),
       `   Claude Code CLI: ${mcpSnippets.claudeCodeCommand}`,
       '',
-      '3) ChatGPT (Local Streamable HTTP MCP):',
-      `   Start server: ${mcpSnippets.chatgptLaunchCommand}`,
-      `   Connect URL:  ${mcpSnippets.chatgptHttpUrl}`
+      'Claude and ChatGPT chats run in the cloud and cannot use local TLDR. Add the TLDR skill there instead:',
+      '  https://github.com/134ch/tldr#use-tldr-in-claude-or-chatgpt-chat'
     ].join('\n') + '\n'
   );
   return 0;

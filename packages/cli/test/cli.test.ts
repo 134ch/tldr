@@ -102,7 +102,9 @@ test('tldr init creates tldr.config.json, initializes SQLite ledger, and outputs
     assert.match(res.stdout, /https:\/\/thetldr\.app\/mcp/);
     assert.match(res.stdout, /packages\/mcp\/src\/server\.ts/);
     assert.match(res.stdout, /@134ch\/tldr-mcp/);
-    assert.match(res.stdout, /http:\/\/127\.0\.0\.1:3333\/mcp/);
+    // Local TLDR has no login, so init must not suggest connecting ChatGPT to it.
+    assert.doesNotMatch(res.stdout, /--http|127\.0\.0\.1/);
+    assert.match(res.stdout, /cannot use local TLDR/);
 
     const snippets = buildMcpConfigSnippets({
       workspace: 'acme-sec',

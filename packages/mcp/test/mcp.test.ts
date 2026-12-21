@@ -622,7 +622,7 @@ test('Stdio MCP subprocess roundtrip: initialize, resources, all 5 tools, zero l
   }
 });
 
-test('Streamable HTTP MCP subprocess (--http --port 0): /health, /ui/decision-card, CORS, and POST /mcp tools roundtrip', async () => {
+test('Streamable HTTP MCP subprocess (--http --port 0): /health, /ui/decision-card, local-only CORS, and POST /mcp tools roundtrip', async () => {
   const tempDir = mkdtempSync(path.join(tmpdir(), 'tldr-mcp-http-'));
   const dbPath = path.join(tempDir, 'http-ledger.sqlite');
 
@@ -658,14 +658,17 @@ test('Streamable HTTP MCP subprocess (--http --port 0): /health, /ui/decision-ca
 
   try {
     // 1. CORS preflight
-    const preflight = await fetch(`${baseUrl}/mcp`, { method: 'OPTIONS' });
+    const preflight = await fetch(`${baseUrl}/mcp`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://localhost:6274' }
+    });
     assert.equal(preflight.status, 204);
-    assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+    assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://localhost:6274');
 
     // 2. GET /health
     const healthRes = await fetch(`${baseUrl}/health`);
     assert.equal(healthRes.status, 200);
-    assert.equal(healthRes.headers.get('access-control-allow-origin'), '*');
+    assert.equal(healthRes.headers.get('access-control-allow-origin'), null);
     const healthJson = (await healthRes.json()) as { ok: boolean; transport: string; tools: string[] };
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.transport, 'streamable-http');
@@ -815,7 +818,7 @@ test('Streamable HTTP MCP subprocess (--http --port 0): /health, /ui/decision-ca
           selectedOptionId: optId,
           approvalToken: httpApproval.token,
           signer: '@http-reviewer',
-          channel: 'chatgpt-http'
+          channel: 'local-http'
         }
       }
     });

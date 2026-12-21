@@ -69,6 +69,35 @@ export interface JsonRpcResponse {
   readonly error?: JsonRpcErrorObject;
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  const name = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return name === 'localhost' || name === '127.0.0.1' || name === '::1';
+}
+
+function isLoopbackUrl(url: string): boolean {
+  try {
+    return isLoopbackHostname(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Headers that tunnels and reverse proxies (cloudflared, ngrok and similar) add. */
+const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-real-ip', 'cf-connecting-ip', 'cf-ray'];
+
+/**
+ * True only for a direct request from this computer. The Host check also stops DNS rebinding,
+ * and the Origin check stops websites the person visits from calling the local server.
+ */
+function isLocalRequest(req: IncomingMessage): boolean {
+  if (PROXY_HEADERS.some((name) => req.headers[name] !== undefined)) return false;
+  if (!isLoopbackUrl(`http://${req.headers.host ?? ''}`)) return false;
+  const origin = req.headers.origin;
+  if (origin === undefined || isLoopbackUrl(origin)) return true;
+  // The approval page sends "Origin: null" (no-referrer form post). Its one-time token protects it.
+  return origin === 'null' && (req.url ?? '').startsWith('/approve/');
+}
+
 export interface HttpServerHandle {
   readonly server: Server;
   readonly host: string;
@@ -1273,13 +1302,27 @@ export class McpServerHandler {
     });
   }
 
+  /**
+   * Serves this computer only. The endpoint has no login, so it refuses to bind to a public
+   * address and refuses any request that arrived through a tunnel or proxy.
+   */
   async startHttp(opts: { port?: number; host?: string } = {}): Promise<HttpServerHandle> {
     const port = opts.port ?? 3333;
     const host = opts.host ?? '127.0.0.1';
+    if (!isLoopbackHostname(host)) {
+      throw new Error(
+        `Refusing to listen on ${host}: local TLDR has no login, so --http only serves this computer (127.0.0.1, ::1 or localhost).`
+      );
+    }
     const sessions = new Set<string>();
 
     const setCorsHeaders = (res: ServerResponse): void => {
-      res.setHeader('Access-Control-Allow-Origin', '*');
+      // Only pages served from this computer may read responses.
+      const origin = res.req.headers.origin;
+      if (origin && isLoopbackUrl(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+      }
+      res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
@@ -1295,6 +1338,14 @@ export class McpServerHandler {
     };
 
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      if (!isLocalRequest(req)) {
+        sendJson(res, 403, {
+          error:
+            'Local TLDR only answers requests from this computer. Tunnels and proxies are not supported because it has no login.'
+        });
+        return;
+      }
+
       const reqUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? `${host}:${port}`}`);
       const pathname = reqUrl.pathname;
 
@@ -1528,7 +1579,7 @@ export class McpServerHandler {
 
     const address = server.address() as AddressInfo;
     const boundPort = address.port;
-    const url = `http://${host}:${boundPort}`;
+    const url = `http://${host.includes(':') ? `[${host}]` : host}:${boundPort}`;
     this.approvalBaseUrl ??= url;
 
     return {
@@ -1613,7 +1664,8 @@ export async function runMcpServerCli(argv: readonly string[] = process.argv.sli
         'Usage: tldr-mcp [--http] [--port <port>] [--host <host>] [--db <sqlitePath>] [--workspace <slug>]',
         '',
         'Default mode runs MCP JSON-RPC 2.0 (2025-03-26) + SEP-1865 over stdio.',
-        'With --http, serves Streamable HTTP on POST /mcp, GET /health, and GET /ui/decision-card.'
+        'With --http, serves Streamable HTTP on POST /mcp, GET /health, and GET /ui/decision-card.',
+        '--http only answers this computer. It has no login, so tunnels and public addresses are refused.'
       ].join('\n') + '\n'
     );
     return;

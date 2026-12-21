@@ -5,7 +5,7 @@ Terminal CLI (`init`, `connect`, `trim`, `lock`, `ledger`, `mcp`) for **TLDR (`T
 ## Commands
 
 - **`tldr init [--workspace <slug>] [--region <weur>] [--dir <targetDir>] [--db <sqlitePath>] [--relay <url>] [--api-key <key>] [--json]`**
-  Creates `tldr.config.json`, initializes the local SQLite Decision Ledger, and prints ready-to-paste setup instructions for BOTH Zero-Install Remote Cloud MCP (`https://thetldr.app/mcp`) and Local Apache-2.0 Stdio/HTTP MCP (`node .../packages/mcp/src/server.ts`) across Claude, ChatGPT, and Gemini.
+  Creates `tldr.config.json`, initializes the local SQLite Decision Ledger, and prints ready-to-paste setup instructions for BOTH Zero-Install Remote Cloud MCP (`https://thetldr.app/mcp`) and Local Apache-2.0 Stdio/HTTP MCP (`node .../packages/mcp/src/server.ts`) for Claude and Gemini.
 - **`tldr connect [--workspace <slug>] [--relay https://thetldr.app] [--api-key <key>] [--region <weur>] [--channels <csv>] [--dir <targetDir>] [--json]`**
   Writes or updates `tldr.config.json` with `relay_endpoint`, `mcp_url` (`<relay>/mcp`), `api_key`, region, and enabled channels.
 - **`tldr trim <text> [--stdin] [--title <title>] [--workspace <slug>] [--relay <url>] [--api-key <key>] [--json]`**
@@ -15,7 +15,7 @@ Terminal CLI (`init`, `connect`, `trim`, `lock`, `ledger`, `mcp`) for **TLDR (`T
 - **`tldr ledger <list|lookup|export|erase> [--query <q>] [--workspace <w>] [--threshold <n>] [--db <sqlitePath>] [--relay <url>] [--api-key <key>] [--json]`**
   Inspects committed precedents, exports workspace JSON, or runs GDPR Art. 17 hard deletion against local SQLite or `<relay>/api/v1/ledger`.
 - **`tldr mcp [--http] [--port <port>] [--host <host>] [--db <sqlitePath>] [--workspace <slug>]`**
-  Launches `@134ch/tldr-mcp` over stdio JSON-RPC 2.0 (default) or Streamable HTTP (`--http`, default port `3333`).
+  Launches `@134ch/tldr-mcp` over stdio JSON-RPC 2.0 (default) or Streamable HTTP (`--http`, default port `3333`, this computer only).
 
 ## Quickstart
 

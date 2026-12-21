@@ -11,7 +11,7 @@ TLDR is a Claude Code plugin that makes an agent stop and wait for a person at d
 
 Everything runs on your computer. Claude Code starts and stops TLDR for you, so there is nothing to host or keep running. You need Node.js 22.23.5 or newer. License: Apache-2.0. For a visual demo, see [thetldr.app](https://thetldr.app).
 
-**On this page:** [Quick start](#quick-start) · [Answer a decision](#answer-a-decision) · [What happens under the hood](#what-happens-under-the-hood) · [Other clients](#other-clients) · [Configuration](#configuration) · [Limits](#known-limits) · [Roadmap](#roadmap) · [Contributing](#contributing)
+**On this page:** [Quick start](#quick-start) · [Answer a decision](#answer-a-decision) · [Claude and ChatGPT chat](#use-tldr-in-claude-or-chatgpt-chat) · [What happens under the hood](#what-happens-under-the-hood) · [Other clients](#other-clients) · [Configuration](#configuration) · [Limits](#known-limits) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
 ## Quick start
 
@@ -69,6 +69,24 @@ The browser page is for other clients. The plugin doesn't open it. Start TLDR fr
 
 <img src="assets/decision-page.png" alt="Browser page for one decision, with fields for name and note, three options, and a box to ask the agent first" width="420">
 
+## Use TLDR in Claude or ChatGPT chat
+
+In a chat, TLDR is a skill: a set of instructions that runs inside Claude or ChatGPT. Nothing runs on your computer, so it keeps working when your laptop is off, and there is no account or key.
+
+| App | How to add it |
+| --- | --- |
+| **Claude** (web, desktop, mobile) | On the web or desktop app, open [Plugins](https://claude.ai/customize/plugins), choose **Add > Add marketplace**, enter `134ch/tldr`, then add **tldr** |
+| **ChatGPT Business, Enterprise, Edu** | Download [tldr-skill.zip](https://github.com/134ch/tldr/raw/main/assets/tldr-skill.zip). In ChatGPT, open **Plugins > Skills > Create > Upload from your computer**. Your admin may need to allow it |
+| **ChatGPT on other plans** | Skill upload isn't offered there yet. Create a project and paste the text of [SKILL.md](skills/tldr/SKILL.md) into its instructions |
+
+Then ask: `Use TLDR to ask me: Redis or JWT for sessions?` You get a card with options and reply with a letter, a note or a question.
+
+The chat version is lighter than the Claude Code plugin:
+
+- **Nothing technical stops the model.** The skill tells it to wait for you. In Claude Code, your answer goes straight to TLDR and the model can't fill it in.
+- **It doesn't remember between chats by itself.** Ask it to save the decisions and it makes a `tldr-decisions.md` file. Add that file to your Claude or ChatGPT project, and new chats in the project can read it.
+- **It is separate from the log on your computer.** Syncing the two is [planned](#roadmap).
+
 ## What happens under the hood
 
 The agent calls 3 tools: one to look for an earlier decision, one to open the new decision and one to wait for your answer. Your answer goes from the form straight to TLDR, so the model can't fill it in.
@@ -112,12 +130,12 @@ git clone https://github.com/134ch/tldr ~/tldr
 | Client | What to run |
 | --- | --- |
 | Claude Desktop, Gemini CLI, Antigravity | TLDR on your computer, added to the app's MCP config |
-| ChatGPT, Claude.ai | TLDR on your computer with `--http`, behind an HTTPS tunnel. They run in the cloud and can't reach your laptop directly. Read the warning in the setup first |
+| Claude and ChatGPT chat | Nothing on your computer. [Add the skill](#use-tldr-in-claude-or-chatgpt-chat) |
 | Slack, Discord, Telegram, GitHub pull requests (PRs), GitLab merge requests (MRs) | The gateway, `node packages/cli/src/cli.ts channels serve`, with your own bot or token |
 | Scripts and CI | The CLI |
 
 <details>
-<summary><b>Claude Desktop, Gemini, ChatGPT, and TLDR Cloud</b></summary>
+<summary><b>Claude Desktop, Gemini, and TLDR Cloud</b></summary>
 
 <br>
 
@@ -140,7 +158,7 @@ TLDR Cloud needs a workspace key (`tldr_wk_...`). Every call is scoped to that w
 | --- | --- |
 | **Claude** (web / desktop custom connector) | Add connector URL `https://thetldr.app/mcp`. Claude opens a TLDR page where you paste your workspace key once (OAuth 2.1). |
 | **Claude Code** | `claude mcp add --transport http tldr https://thetldr.app/mcp --header "Authorization: Bearer tldr_wk_..."` |
-| **ChatGPT** (Developer Mode connector) | Add connector URL `https://thetldr.app/mcp` and choose OAuth. Same key page as Claude. |
+| **ChatGPT** (custom MCP server) | Under **Plugins**, choose **Add custom MCP server**, enter `https://thetldr.app/mcp` and choose OAuth. Same key page as Claude. TLDR has to save decisions, and ChatGPT allows that for custom servers on Business, Enterprise and Edu. |
 | **Gemini** (Gemini CLI / Antigravity) | `"httpUrl": "https://thetldr.app/mcp"` with `"headers": {"Authorization": "Bearer tldr_wk_..."}` in `mcpServers.tldr` |
 
 ```json
@@ -199,9 +217,9 @@ Or register in Claude Code with one command:
 claude mcp add tldr --scope user -- node /ABSOLUTE/PATH/TO/tldr/packages/mcp/src/server.ts
 ```
 
-#### 3. ChatGPT (Local Streamable HTTP `--http --port 3333`)
+#### 3. Browser approval page (`--http`)
 
-Launch TLDR's built-in local Streamable HTTP MCP server (`node:http` with CORS enabled for web MCP hosts):
+If your client can't show forms, start TLDR with `--http` and answer in a browser on the same computer:
 
 ```bash
 node packages/mcp/src/server.ts --http --port 3333
@@ -209,15 +227,12 @@ node packages/mcp/src/server.ts --http --port 3333
 npm run mcp -- --http --port 3333
 ```
 
-Endpoints exposed:
+Endpoints:
 - `POST http://127.0.0.1:3333/mcp`: Streamable HTTP JSON-RPC 2.0 endpoint (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`)
 - `GET http://127.0.0.1:3333/ui/decision-card`: Interactive host-adaptive `SEP-1865` HTML Decision Card (`ui://tldr/decision-card`, accepts `?host=claude|chatgpt|gemini|auto`)
 - `GET http://127.0.0.1:3333/health`: Readiness & health JSON (`{"ok":true,...}`)
 
-To connect ChatGPT Developer Mode to your local server instead of `https://thetldr.app/mcp`, expose port `3333` over HTTPS (for example `cloudflared tunnel --url http://127.0.0.1:3333` or `ngrok http 3333`) and configure the connector URL as `https://<your-tunnel-host>/mcp`.
-
-> [!WARNING]
-> The local version has no login. Anyone who has this URL can read your decision log, delete it and approve decisions. Keep the URL private and stop the tunnel when you finish.
+This mode has no login, so it only answers programs on this computer. It refuses public addresses, tunnels and other websites. For Claude or ChatGPT chat, [add the skill](#use-tldr-in-claude-or-chatgpt-chat) instead.
 
 ### Exposed MCP Tools & UI Resource
 
@@ -362,7 +377,7 @@ To let a model write the answers inside a card, set `TLDR_ASK_MODEL=anthropic` a
 
 ## Who can approve
 
-The agent has no tool that approves a decision. It does have a tool that can erase the log, so keep an export if you need a permanent record. `tldr_decide_commit` needs a one-time token that goes to the card's UI and is left out of what the model sees. The other ways to answer are the client's form, the CLI, the browser page and verified webhooks from a chat app, GitHub or GitLab. If you open `--http` to the internet, this protection no longer holds, because `/mcp` has no login.
+The agent has no tool that approves a decision. It does have a tool that can erase the log, so keep an export if you need a permanent record. `tldr_decide_commit` needs a one-time token that goes to the card's UI and is left out of what the model sees. The other ways to answer are the client's form, the CLI, the browser page and verified webhooks from a chat app, GitHub or GitLab. The local version has no login, so `--http` only answers this computer. It refuses public addresses and requests that come through a tunnel or proxy.
 
 > [!WARNING]
 > An agent with a shell on the same machine can run the CLI's `decide` command or edit the SQLite file. If you need to rule that out, run TLDR where the agent can't write.
@@ -380,21 +395,26 @@ The agent has no tool that approves a decision. It does have a tool that can era
 flowchart LR
     subgraph done["Done, in this repo"]
         direction TB
-        d1["Claude Code plugin"] ~~~ d2["Ask first, notes, screenshots"] ~~~ d3["Searchable decision log"] ~~~ d4["Slack, Discord, Telegram,<br>GitHub, GitLab gateway"]
+        d1["Claude Code plugin"] ~~~ d5["Skill for Claude and<br>ChatGPT chat"] ~~~ d2["Ask first, notes, screenshots"] ~~~ d3["Searchable decision log"] ~~~ d4["Slack, Discord, Telegram,<br>GitHub, GitLab gateway"]
     end
     subgraph next["Next, no date yet"]
         direction TB
-        n1["npm package"] ~~~ n2["Skill for Claude.ai"]
+        n1["npm package"]
     end
     subgraph cloud["TLDR Cloud, early access"]
         direction TB
         c1["Shared team log"] ~~~ c2["One-click chat apps"] ~~~ c3["Voice questions"]
     end
+    subgraph ent["Enterprise, planned"]
+        direction TB
+        e1["Sync between your computer,<br>remote machines, chat<br>and channels like Slack"] ~~~ e2["Secure tunnel run by us,<br>with login"]
+    end
     done ==> next
     done -.-> cloud
+    cloud -.-> ent
 ```
 
-TLDR Cloud is the hosted version, and it has a [waitlist](https://thetldr.app/#cloud). To ask for something else, [open an issue](https://github.com/134ch/tldr/issues).
+TLDR Cloud is the hosted version, and it has a [waitlist](https://thetldr.app/#cloud). The Slack, Discord and Telegram gateway in this repo works today with your own bot. The Enterprise sync isn't built yet. It would keep one decision log across all of those places. To ask for something else, [open an issue](https://github.com/134ch/tldr/issues).
 
 ## Contributing
 
