@@ -214,7 +214,7 @@ function makeLabelAndSummary(rawText: string, fallbackIndex: number): ParsedOpti
     label = `Option ${fallbackIndex}`;
   }
   if (!summary) {
-    summary = `${label} — execute this option for the current decision.`;
+    summary = `${label}: execute this option for the current decision.`;
   }
 
   return {
@@ -469,7 +469,7 @@ function finalizeOptions(
       summary:
         candidate.summary.trim().length > 0
           ? candidate.summary.trim()
-          : `${candidate.label || `Option ${idx + 1}`} — apply this choice.`,
+          : `${candidate.label || `Option ${idx + 1}`}: apply this choice.`,
       reversible: candidate.reversible,
       ...(idx === recIndex ? { recommended: true } : {}),
     };
@@ -582,7 +582,7 @@ function buildThreeLines(
 
   const revNote = recommended.reversible === false ? 'irreversible' : 'reversible';
   const line3 = truncateText(
-    `Recommended: ${recommended.label} (${revNote}) — ${recommended.summary}`,
+    `Recommended: ${recommended.label} (${revNote}). ${recommended.summary}`,
     160
   );
 
@@ -697,7 +697,7 @@ export function trimProposal(
       lines: [
         'No proposal prose was provided for this decision node.',
         'Two safe baseline choices are available to proceed or hold.',
-        'Recommended: Proceed with scoped check (reversible) — Run a bounded verification step.',
+        'Recommended: Proceed with scoped check (reversible). Run a bounded verification step.',
       ],
       options,
       chips: [
