@@ -1,0 +1,50 @@
+{
+  "name": "tldr",
+  "version": "1.0.0",
+  "description": "Puts a decision on one short card with 2 to 4 options, then waits for your reply.",
+  "author": {
+    "name": "134ch",
+    "url": "https://github.com/134ch"
+  },
+  "homepage": "https://thetldr.app",
+  "repository": "https://github.com/134ch/tldr",
+  "license": "Apache-2.0",
+  "keywords": [
+    "decisions",
+    "options",
+    "tradeoffs",
+    "decision log"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "TLDR Decision Cards",
+    "shortDescription": "Decide from one short card",
+    "longDescription": "Long replies can bury the decision you have to make. TLDR puts it on one short card with 2 to 4 options and one line on the tradeoff of each, then waits for your reply.\n\nYou answer with a letter. You can add a note for the model to follow, or ask a question first. A question doesn't count as a choice, so the options come back after the answer.\n\nUse it when you're choosing a tool, a plan, a supplier or a design, or before a step that is hard to undo. You can also ask for a card yourself: \"Use TLDR to help me choose.\"\n\nWhen the work is finished, ask TLDR to save your decisions. It makes a file called tldr-decisions.md with the date, what you chose, what you didn't choose and your note. Add the file to your project, and new chats in that project can read it.\n\nWhat to know before you install:\n- TLDR is a set of instructions. They tell the model to wait for you, but nothing technical forces it to.\n- Decisions don't carry over between chats unless you add the file to a project.\n- The plugin has no server of its own. It doesn't need a TLDR account, and it sends nothing to TLDR.",
+    "developerName": "134ch",
+    "category": "Productivity",
+    "capabilities": [
+      "Show a decision card",
+      "Answer questions before you choose",
+      "Save a decision log"
+    ],
+    "websiteURL": "https://thetldr.app",
+    "supportURL": "https://github.com/134ch/tldr/issues",
+    "privacyPolicyURL": "https://thetldr.app/privacy",
+    "defaultPrompt": [
+      "Use TLDR to help me choose: Notion, Google Docs or Confluence for team docs?",
+      "Use TLDR to ask me: Redis or JWT for sessions?",
+      "Save the decisions from this chat to tldr-decisions.md."
+    ],
+    "brandColor": "#0A47FF",
+    "brandColorDark": "#6C8FFF",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  },
+  "extensions": {
+    "com.openai": {
+      "publication": {
+        "release_notes": "First release. Shows one decision card, waits for your reply, and can save your decisions to a file."
+      }
+    }
+  }
+}
