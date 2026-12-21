@@ -15,6 +15,7 @@
   "scripts": {
     "check": "node --version",
     "test": "node --test 'packages/*/test/*.test.ts' 'test/*.test.ts'",
-    "mcp": "node packages/mcp/src/server.ts"
+    "mcp": "node packages/mcp/src/server.ts",
+    "pack:skill": "rm -f assets/tldr-skill.zip && cd skills && zip -0 -X -r ../assets/tldr-skill.zip tldr"
   }
 }

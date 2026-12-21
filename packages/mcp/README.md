@@ -8,7 +8,7 @@ Model Context Protocol (`2025-03-26` + `MCP Apps SEP-1865`) server, host-adaptiv
   ```bash
   node packages/mcp/src/server.ts --db ./tldr-ledger.sqlite --workspace default
   ```
-- **Streamable HTTP (`--http`)** — Serves `POST /mcp` (JSON-RPC 2.0 with CORS), `GET /health`, and `GET /ui/decision-card`:
+- **Streamable HTTP (`--http`)** — Serves `POST /mcp` (JSON-RPC 2.0), `GET /health`, and `GET /ui/decision-card` to this computer only. There is no login, so public addresses, tunnels and other websites are refused:
   ```bash
   node packages/mcp/src/server.ts --http --port 3333 --db ./tldr-ledger.sqlite
   ```
@@ -72,11 +72,7 @@ In `--http` mode the server also serves `GET/POST /approve/<lockId>?t=<token>`, 
 claude mcp add tldr -- node packages/mcp/src/server.ts --workspace default
 ```
 
-#### ChatGPT (Local Streamable HTTP)
-```bash
-node packages/mcp/src/server.ts --http --port 3333
-# Connect MCP endpoint: http://127.0.0.1:3333/mcp
-```
+Claude and ChatGPT chats can't use local TLDR. [Add the skill](../../README.md#use-tldr-in-claude-or-chatgpt-chat) there instead.
 
 ## Tests
 
