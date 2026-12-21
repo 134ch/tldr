@@ -8,8 +8,8 @@
 <h3 align="center">Your agent wrote 800 words. You needed one click.</h3>
 
 <p align="center">
-  TLDR is a free plugin for Claude Code. When your agent needs a decision, it shows you a card<br>
-  with three lines of context and two to four options, then waits for your answer.
+  Coding agents bury the decision you need to make inside a long reply.<br>
+  TLDR puts it on a short card with 2 to 4 options, and your agent waits until you pick one.
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
 
 ## Install
 
-In Claude Code:
+TLDR is a free Claude Code plugin. Run these 2 commands inside Claude Code:
 
 ```text
 /plugin marketplace add 134ch/tldr
@@ -43,7 +43,7 @@ Then try it:
 Use TLDR to ask me: Redis or JWT for sessions?
 ```
 
-Free, with no account and no API key. You need Claude Code and **Node.js 22.23.5 or newer**. Using something else? See [Use it with your tools](#use-it-with-your-tools).
+You need Claude Code and **Node.js 22.23.5 or newer**. You don't need an account or an API key. For Claude Desktop, ChatGPT, Gemini, Slack or GitHub, see [Use it with your tools](#use-it-with-your-tools).
 
 <p align="center">
   <img src="assets/decision-page.png" alt="A TLDR decision in the browser: three session store options with Redis recommended, a note field, and a box to ask the agent first" width="520">
@@ -52,7 +52,9 @@ Free, with no account and no API key. You need Claude Code and **Node.js 22.23.5
 
 ## Why we built it
 
-Coding agents bury decisions in long replies. You skim, say "sounds good", and find out later what you agreed to. TLDR pulls the decision out and holds the agent until you answer.
+When an agent asks you something at the end of a long reply, it is easy to skim, say "sounds good", and find out later what you agreed to. TLDR separates the decision from the reply and holds the agent until you answer.
+
+With TLDR installed:
 
 - You can ask a question or paste a screenshot first. The card stays open until you choose.
 - Each decision is saved with your name, the time and any note. The plugin has your agent check that log before it asks you something similar.
@@ -358,6 +360,8 @@ To let a model write the answers inside a card, set `TLDR_ASK_MODEL=anthropic` a
   <img src="assets/roadmap.png" alt="TLDR roadmap in three stages: shipped, next, and TLDR Cloud" width="900">
 </p>
 
+Everything under Shipped is in this repo today. The items under Next have no date yet.
+
 - **Shipped, free:** Claude Code plugin, ask first, notes and screenshots, a decision log your agent checks first, Slack, Discord and Telegram bots, GitHub and GitLab checks.
 - **Next, free:** npm package, a skill for Claude.ai chats.
 - **TLDR Cloud, early access:** hosted for you, one-click apps, one decision log for the team, voice questions. [Join the waitlist](https://thetldr.app/#cloud).
@@ -374,7 +378,7 @@ Want something moved up? [Open an issue](https://github.com/134ch/tldr/issues).
 
 **Is it on npm?** Not yet. The plugin installs straight from GitHub, and the rest runs from a clone.
 
-**Can I use voice?** Not out of the box in the free version. Transcription needs your own speech endpoint, or TLDR Cloud early access.
+**Can I use voice?** Not out of the box in the free version. To transcribe audio you need your own speech endpoint or TLDR Cloud early access.
 
 **How do I update or remove it?** Run `claude plugin update tldr@tldr` or `claude plugin uninstall tldr@tldr`.
 
@@ -397,4 +401,4 @@ There are no runtime dependencies and no build step. Tests use Node's built-in r
 
 ## License
 
-[Apache-2.0](LICENSE). Use it at work, fork it, build it into your own product.
+[Apache-2.0](LICENSE). You can use it at work, fork it, or ship it in your own product.
