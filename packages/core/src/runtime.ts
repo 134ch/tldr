@@ -28,10 +28,20 @@ export interface LockOptions {
   readonly notify?: readonly string[];
 }
 
+/** A question the person asked while a decision is locked, for the agent to answer. */
+export interface PersonQuestion {
+  readonly text: string;
+  readonly image?: { readonly bytes: Uint8Array; readonly mimeType: string };
+  readonly channel: string;
+  readonly askedAtIso: string;
+}
+
 export interface AwaitDecisionResult {
   readonly lockId: string;
-  readonly status: 'pending' | 'committed' | 'cancelled';
+  /** `question`: the person asked something before deciding. The lock stays pending. */
+  readonly status: 'pending' | 'committed' | 'cancelled' | 'question';
   readonly commit?: CommitWithHash;
+  readonly questions?: readonly PersonQuestion[];
 }
 
 export function hashApprovalToken(token: string): string {
@@ -66,6 +76,7 @@ export class TldrDecisionRuntime implements DecisionRuntime {
   private readonly answerFn?: AskAnswerFn | undefined;
   private readonly locks = new Map<string, InternalLockState>();
   private readonly approvalTokens = new Map<string, string>();
+  private readonly questionInbox = new Map<string, PersonQuestion[]>();
 
   constructor(opts?: TldrRuntimeOptions) {
     this.ledger = opts?.ledger ?? new SqliteDecisionLedger(':memory:');
@@ -261,7 +272,8 @@ export class TldrDecisionRuntime implements DecisionRuntime {
     selectedOptionId: string,
     signer = 'human',
     channel = 'cli',
-    visualAttachmentSha256?: string
+    visualAttachmentSha256?: string,
+    note?: string
   ): Promise<CommitWithHash> {
     const state = this.loadState(lockId);
     if (!state) {
@@ -292,6 +304,7 @@ export class TldrDecisionRuntime implements DecisionRuntime {
       signer: signer.trim(),
       channel,
       ...(visualAttachmentSha256 !== undefined ? { visualAttachmentSha256 } : {}),
+      ...(note?.trim() ? { note: note.trim().slice(0, 2000) } : {}),
       committedAtIso: new Date().toISOString(),
     };
 
@@ -311,6 +324,7 @@ export class TldrDecisionRuntime implements DecisionRuntime {
     state.closed = true;
     state.envelope = { ...state.envelope, stage: 'RUN' };
     this.approvalTokens.delete(lockId);
+    this.dropQuestions(lockId);
     return result;
   }
 
@@ -323,7 +337,49 @@ export class TldrDecisionRuntime implements DecisionRuntime {
       state.closed = true;
     }
     this.approvalTokens.delete(lockId);
+    this.dropQuestions(lockId);
     return ok;
+  }
+
+  /**
+   * Queues a question from the person (typed in the elicitation form or on the
+   * approval page, optionally with a screenshot) for the agent. The lock stays
+   * pending; the next `awaitDecision` returns it with status `question` so the
+   * agent can answer in its own thread, then wait again. In-process only.
+   */
+  askAgent(
+    lockId: string,
+    text: string,
+    channel: string,
+    image?: { bytes: Uint8Array; mimeType: string }
+  ): PersonQuestion {
+    const stored = this.ledger.getLock(lockId);
+    if (!stored) throw new Error(`Unknown lockId: ${lockId}`);
+    if (stored.status !== 'pending') throw new Error(`Lock "${lockId}" is already ${stored.status}.`);
+    const trimmed = text.trim().slice(0, 4000);
+    if (!trimmed && !image) throw new Error('A question needs text or an image.');
+    const q: PersonQuestion = {
+      text: trimmed || 'What do you see in this screenshot, and does it change your recommendation?',
+      ...(image ? { image: { bytes: image.bytes, mimeType: image.mimeType } } : {}),
+      channel,
+      askedAtIso: new Date().toISOString(),
+    };
+    const list = this.questionInbox.get(lockId) ?? [];
+    list.push(q);
+    this.questionInbox.set(lockId, list.slice(-5));
+    return q;
+  }
+
+  /** Hands queued questions to the caller and forgets them (images are not kept). */
+  private takeQuestions(lockId: string): PersonQuestion[] {
+    const list = this.questionInbox.get(lockId) ?? [];
+    this.questionInbox.delete(lockId);
+    return list;
+  }
+
+  private dropQuestions(lockId: string): void {
+    for (const q of this.questionInbox.get(lockId) ?? []) q.image?.bytes.fill(0);
+    this.questionInbox.delete(lockId);
   }
 
   /**
@@ -347,6 +403,10 @@ export class TldrDecisionRuntime implements DecisionRuntime {
           status: stored.status,
           ...(stored.commit ? { commit: stored.commit } : {}),
         };
+      }
+      const questions = this.takeQuestions(lockId);
+      if (questions.length > 0) {
+        return { lockId, status: 'question', questions };
       }
       if (Date.now() >= deadline || opts?.signal?.aborted) {
         return { lockId, status: 'pending' };

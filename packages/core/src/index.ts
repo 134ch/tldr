@@ -45,6 +45,8 @@ export interface DecisionCommitPayload {
   readonly signer: string;
   readonly channel: string;
   readonly visualAttachmentSha256?: string;
+  /** Optional free-text note the person added while deciding. */
+  readonly note?: string;
   readonly committedAtIso: string;
 }
 
@@ -105,7 +107,7 @@ export { trimProposal } from './trim.ts';
 export type { TrimProposalOptions } from './trim.ts';
 export { SqliteDecisionLedger, defaultLedgerPath } from './ledger.ts';
 export { TldrDecisionRuntime, hashApprovalToken } from './runtime.ts';
-export type { TldrRuntimeOptions, LockOptions, AwaitDecisionResult } from './runtime.ts';
+export type { TldrRuntimeOptions, LockOptions, AwaitDecisionResult, PersonQuestion } from './runtime.ts';
 export type { StoredLock, LockStatus, ChannelPost } from './ledger.ts';
 export { findOption, resolveOption, findOptionsMentioned } from './options.ts';
 export { answerGrounded, buildAskContext, createAnthropicAnswerer } from './ask.ts';

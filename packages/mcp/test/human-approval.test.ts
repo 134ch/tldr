@@ -89,6 +89,8 @@ test('stdio: tldr_await_decision asks the person via elicitation when the client
   const elicit = await next((m) => m.method === 'elicitation/create');
   assert.match(elicit.params.message, /Roll back/);
   assert.equal(elicit.params.requestedSchema.properties.choice.enum.length, 2);
+  // The recommended option (A, roll back) is pre-selected.
+  assert.equal(elicit.params.requestedSchema.properties.choice.default, elicit.params.requestedSchema.properties.choice.enum[0]);
 
   // While waiting on the person, other calls still work (no head-of-line blocking).
   send({ jsonrpc: '2.0', id: 4, method: 'ping' });

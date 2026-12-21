@@ -15,6 +15,7 @@ import {
   type EphemeralQueryMode,
   type SpeculativeChip,
   type AskAnswerFn,
+  type PersonQuestion,
   createAnthropicAnswerer
 } from '../../core/src/index.ts';
 import { renderApprovalPage } from './approval-page.ts';
@@ -165,7 +166,7 @@ export const TLDR_MCP_TOOLS = [
     name: 'tldr_await_decision',
     title: 'Wait for the Human Decision',
     description:
-      'After tldr_lock_decision, call this to wait for the person to choose. Returns status "committed" with the chosen option, or "pending" if they have not decided yet (call again). You cannot choose for them. If your client supports elicitation, the person is asked directly.',
+      'After tldr_lock_decision, call this to wait for the person to choose. Returns status "committed" with the chosen option (and any note they added), "pending" if they have not decided yet (call again), "question" if they asked you something first (answer it, possibly from an attached screenshot, then call again), or "paused" if they closed the form to talk to you in the chat (end your turn, answer their next message, then call again). You cannot choose for them. If your client supports elicitation, the person is asked directly.',
     inputSchema: {
       type: 'object',
       required: ['lockId'],
@@ -237,6 +238,21 @@ function decodeBase64ToIsolatedBytes(rawInput: string): {
   return { bytes };
 }
 
+/** Decodes a `data:image/...;base64,` URL from the approval page. Empty input means no image. */
+function decodeImageDataUrl(value: string): { bytes: Uint8Array; mimeType: string } | undefined {
+  if (!value) return undefined;
+  const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(value.trim());
+  if (!match) throw new Error('The screenshot must be a PNG, JPEG or WebP image.');
+  const bytes = new Uint8Array(Buffer.from(match[1] as string, 'base64'));
+  if (bytes.byteLength === 0 || bytes.byteLength > 5 * 1024 * 1024) throw new Error('The screenshot must be under 5 MB.');
+  // Trust the bytes, not the label.
+  const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const isWebp = Buffer.from(bytes.subarray(0, 4)).toString('latin1') === 'RIFF' && Buffer.from(bytes.subarray(8, 12)).toString('latin1') === 'WEBP';
+  if (!isPng && !isJpeg && !isWebp) throw new Error('The screenshot must be a PNG, JPEG or WebP image.');
+  return { bytes, mimeType: sniffImageMime(bytes) };
+}
+
 function sniffImageMime(bytes: Uint8Array): 'image/png' | 'image/jpeg' | 'image/webp' {
   if (
     bytes.byteLength >= 4 &&
@@ -281,6 +297,31 @@ function normalizeImageMime(
     return mime;
   }
   return sniffImageMime(bytes);
+}
+
+/**
+ * Tool result for questions the person asked before deciding. Screenshots go to the agent as
+ * MCP image content (the agent's own model reads them), then the local copy is zeroed.
+ */
+function questionResult(lockId: string, questions: readonly PersonQuestion[]): Record<string, unknown> {
+  const data = {
+    lockId,
+    status: 'question',
+    questions: questions.map((q) => ({
+      text: q.text,
+      channel: q.channel,
+      askedAtIso: q.askedAtIso,
+      ...(q.image ? { screenshot: `attached below (${q.image.mimeType})` } : {})
+    })),
+    next: `The person asked this before deciding. Answer it in your reply to them, short and grounded in this task (read any attached screenshot). Then call tldr_await_decision again with lockId "${lockId}" so they can choose. Do not choose for them.`
+  };
+  const content: Array<Record<string, unknown>> = [{ type: 'text', text: JSON.stringify(data, null, 2) }];
+  for (const q of questions) {
+    if (!q.image) continue;
+    content.push({ type: 'image', data: Buffer.from(q.image.bytes).toString('base64'), mimeType: q.image.mimeType });
+    q.image.bytes.fill(0);
+  }
+  return { content, structuredContent: data, isError: false };
 }
 
 function toolSuccess(data: unknown, meta?: Record<string, unknown>): Record<string, unknown> {
@@ -528,7 +569,7 @@ export class McpServerHandler {
                 version: SERVER_VERSION
               },
               instructions:
-                'When you reach a decision the person should make, call tldr_lock_decision, then call tldr_await_decision and wait. The person decides on the card (or in the elicitation prompt, a terminal, or a connected channel). Never pick an option for them; you have no tool that can.'
+                'When you reach a decision the person should make, call tldr_lock_decision, then call tldr_await_decision and wait. The person decides on the card (or in the elicitation prompt, a terminal, or a connected channel). If they ask a question first (status "question") or close the form to talk (status "paused"), answer them, then call tldr_await_decision again. Never pick an option for them; you have no tool that can.'
             }
           };
         }
@@ -939,13 +980,24 @@ export class McpServerHandler {
 
     if (stored.status === 'pending' && this.canElicit()) {
       const elicited = await this.elicitDecision(lockId).catch(() => undefined);
-      if (elicited) {
-        return toolSuccess({ ...elicited, stage: 'RUN', status: 'committed' });
+      if (elicited?.kind === 'committed') {
+        return toolSuccess({ ...elicited.commit, stage: 'RUN', status: 'committed' });
       }
+      if (elicited?.kind === 'paused') {
+        return toolSuccess({
+          lockId,
+          status: 'paused',
+          next: `The person closed the decision form without choosing, usually to ask you something or paste a screenshot in the chat. End your turn now and wait for their message. Answer it (look at any screenshot they paste), then call tldr_await_decision again with lockId "${lockId}" so they can choose. Do not choose for them.`
+        });
+      }
+      // kind 'question' was queued on the runtime; awaitDecision below returns it at once.
     }
 
     try {
       const result = await this.runtime.awaitDecision(lockId, { timeoutMs });
+      if (result.status === 'question' && result.questions) {
+        return questionResult(lockId, result.questions);
+      }
       if (result.status === 'committed' && result.commit) {
         return toolSuccess({
           lockId,
@@ -1000,11 +1052,18 @@ export class McpServerHandler {
     });
   }
 
-  /** Asks the person directly through the MCP client (elicitation). The answer never passes through the model. */
-  private async elicitDecision(lockId: string): Promise<Record<string, unknown> | undefined> {
+  /**
+   * Asks the person directly through the MCP client (elicitation). The choice never passes
+   * through the model. The form pre-selects the recommended option and has two optional text
+   * fields: a question (sent to the agent instead of deciding) and a note (kept with the decision).
+   */
+  private async elicitDecision(
+    lockId: string
+  ): Promise<{ kind: 'committed'; commit: Record<string, unknown> } | { kind: 'question' } | { kind: 'paused' } | undefined> {
     const lock = this.runtime.getLock(lockId);
     if (!lock) return undefined;
     const opts = lock.brief.options;
+    const recommended = opts.find((o) => o.recommended);
     const result = (await this.requestClient('elicitation/create', {
       message: [
         `Decision needed: ${lock.brief.title}`,
@@ -1012,7 +1071,10 @@ export class McpServerHandler {
         '',
         ...opts.map(
           (o, i) => `${String.fromCharCode(65 + i)}. ${o.label}${o.recommended ? ' (recommended)' : ''}: ${o.summary}`
-        )
+        ),
+        '',
+        'Not sure yet? Type a question below and Accept: the agent answers, then this form comes back.',
+        'To show a screenshot, press Esc and paste it in the chat.'
       ].join('\n'),
       requestedSchema: {
         type: 'object',
@@ -1021,20 +1083,43 @@ export class McpServerHandler {
             type: 'string',
             title: 'Your choice',
             enum: opts.map((o) => o.id),
-            enumNames: opts.map((o, i) => `${String.fromCharCode(65 + i)}. ${o.label}`)
+            enumNames: opts.map((o, i) => `${String.fromCharCode(65 + i)}. ${o.label}`),
+            // Pre-select the recommended option so the person can accept it in one step.
+            ...(recommended ? { default: recommended.id } : {})
+          },
+          question: {
+            type: 'string',
+            title: 'Ask first (optional)',
+            description: 'A question for the agent. If filled, nothing is decided yet.',
+            maxLength: 2000
+          },
+          note: {
+            type: 'string',
+            title: 'Note with your choice (optional)',
+            description: 'Saved with the decision and passed to the agent.',
+            maxLength: 2000
           }
-        },
-        required: ['choice']
+        }
       }
-    })) as { action?: string; content?: { choice?: unknown } } | undefined;
+    })) as { action?: string; content?: { choice?: unknown; question?: unknown; note?: unknown } } | undefined;
 
-    if (!result || result.action !== 'accept' || typeof result.content?.choice !== 'string') {
-      return undefined;
-    }
+    if (!result) return undefined;
+    if (result.action === 'decline' || result.action === 'cancel') return { kind: 'paused' };
+    if (result.action !== 'accept') return undefined;
+
     const current = this.runtime.getStoredLock(lockId);
     if (!current || current.status !== 'pending') return undefined;
-    const commit = await this.runtime.decide(lockId, result.content.choice, 'human', 'mcp-elicitation');
-    return { ...commit };
+
+    const question = typeof result.content?.question === 'string' ? result.content.question.trim() : '';
+    if (question) {
+      this.runtime.askAgent(lockId, question, 'mcp-elicitation');
+      return { kind: 'question' };
+    }
+    const choice = typeof result.content?.choice === 'string' ? result.content.choice : '';
+    if (!choice) return { kind: 'paused' };
+    const note = typeof result.content?.note === 'string' ? result.content.note : undefined;
+    const commit = await this.runtime.decide(lockId, choice, 'human', 'mcp-elicitation', undefined, note);
+    return { kind: 'committed', commit: { ...commit } };
   }
 
   private async toolLedgerManage(args: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -1234,7 +1319,7 @@ export class McpServerHandler {
         return;
       }
 
-      const approveMatch = /^\/approve\/([A-Za-z0-9_-]+)(\/dismiss)?$/.exec(pathname);
+      const approveMatch = /^\/approve\/([A-Za-z0-9_-]+)(\/dismiss|\/ask)?$/.exec(pathname);
       if (approveMatch) {
         const lockId = approveMatch[1] as string;
         const sendHtml = (status: number, html: string): void => {
@@ -1246,7 +1331,7 @@ export class McpServerHandler {
           });
           res.end(html);
         };
-        const renderState = (token: string | undefined): string => {
+        const renderState = (token: string | undefined, asked = false): string => {
           const stored = this.runtime.getStoredLock(lockId);
           if (!stored || !this.runtime.verifyApprovalToken(lockId, token)) {
             return renderApprovalPage({ status: 'invalid' });
@@ -1255,6 +1340,7 @@ export class McpServerHandler {
             lock: stored.envelope,
             status: stored.status,
             ...(token ? { token } : {}),
+            ...(asked ? { asked } : {}),
             ...(stored.commit
               ? { chosenLabel: stored.commit.chosenOption.label, signer: stored.commit.signer }
               : {})
@@ -1267,8 +1353,12 @@ export class McpServerHandler {
         }
         if (req.method === 'POST') {
           const chunks: Buffer[] = [];
+          // The ask form can carry one screenshot (5 MB, base64 in a data URL).
+          const limit = approveMatch[2] === '/ask' ? 8 * 1024 * 1024 : 64 * 1024;
+          let size = 0;
           req.on('data', (c: Buffer) => {
-            if (chunks.reduce((n, b) => n + b.byteLength, 0) < 64 * 1024) chunks.push(c);
+            size += c.byteLength;
+            if (size <= limit) chunks.push(c);
           });
           req.on('end', () => {
             const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
@@ -1282,15 +1372,30 @@ export class McpServerHandler {
               sendHtml(200, renderState(token));
               return;
             }
-            if (approveMatch[2]) {
+            if (approveMatch[2] === '/dismiss') {
               this.runtime.cancel(lockId);
               sendHtml(200, renderState(token));
               return;
             }
+            if (approveMatch[2] === '/ask') {
+              if (size > limit) {
+                sendHtml(413, renderApprovalPage({ status: 'invalid', message: 'That screenshot is too big (max 5 MB).' }));
+                return;
+              }
+              try {
+                const image = decodeImageDataUrl(form.get('image') ?? '');
+                this.runtime.askAgent(lockId, form.get('question') ?? '', 'approval-page', image);
+                sendHtml(200, renderState(token, true));
+              } catch (err) {
+                sendHtml(400, renderApprovalPage({ status: 'invalid', message: err instanceof Error ? err.message : String(err) }));
+              }
+              return;
+            }
             const signer = (form.get('signer') ?? '').trim().slice(0, 80) || 'human';
             const option = form.get('option') ?? '';
+            const note = form.get('note') ?? undefined;
             this.runtime
-              .decide(lockId, option, signer, 'approval-page')
+              .decide(lockId, option, signer, 'approval-page', undefined, note)
               .then(() => sendHtml(200, renderState(token)))
               .catch((err: unknown) =>
                 sendHtml(400, renderApprovalPage({ status: 'invalid', message: err instanceof Error ? err.message : String(err) }))

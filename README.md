@@ -96,7 +96,9 @@ Prefer no plugin? `git clone https://github.com/134ch/tldr ~/tldr` and `claude m
    # Decided: Redis index (signed cli-user, ledger 40a4684f2c78). The agent will continue.
    ```
 
-   Claude gets your choice and carries on. With `--http` mode you can also decide in the browser at the `/approve/<lockId>?t=...` link the server prints.
+   Claude gets your choice and carries on.
+
+   **Not sure yet?** In the Claude Code form, type in *Ask first* and Accept: nothing is decided, Claude answers in the chat, and the form comes back. Add a *Note* to send extra instructions with your choice (it is saved with the decision). To show a screenshot, press Esc, paste it in the chat and ask: Claude reads it with its own vision, answers, and asks again. On the `/approve` page in `--http` mode you can also paste or attach a screenshot (PNG, JPEG or WebP, up to 5 MB) under *Ask the agent first*. Images go only to your agent and are not stored. With `--http` mode you can also decide in the browser at the `/approve/<lockId>?t=...` link the server prints.
 
 Decisions are saved in `~/.tldr/ledger.sqlite` (override with `TLDR_DB` or `--db`). The CLI and the MCP server share that file, so decisions persist across restarts and `tldr pending` sees what the MCP server locked. Look back with `node ~/tldr/packages/cli/src/cli.ts ledger list`.
 

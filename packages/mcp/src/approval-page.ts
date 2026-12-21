@@ -16,6 +16,8 @@ export interface ApprovalPageInput {
   readonly message?: string;
   readonly chosenLabel?: string;
   readonly signer?: string;
+  /** Shown after the person sent a question to the agent. */
+  readonly asked?: boolean;
 }
 
 /**
@@ -52,8 +54,37 @@ export function renderApprovalPage(input: ApprovalPageInput): string {
       <form method="post" action="/approve/${encodeURIComponent(lock.lockId)}">
         <input type="hidden" name="t" value="${esc(token ?? '')}">
         <label class="who">Your name <input name="signer" required maxlength="80" placeholder="e.g. @bach" autocomplete="nickname"></label>
+        <label class="who">Note with your choice (optional) <input name="note" maxlength="2000" placeholder="e.g. yes, but keep the schema in /shared"></label>
         ${options}
       </form>
+      ${input.asked ? '<p class="done">Sent to the agent. It answers in your chat; you can decide here any time.</p>' : ''}
+      <form method="post" action="/approve/${encodeURIComponent(lock.lockId)}/ask" class="ask" id="ask">
+        <input type="hidden" name="t" value="${esc(token ?? '')}">
+        <input type="hidden" name="image" id="ask-image">
+        <label class="who">Not sure yet? Ask the agent first
+          <textarea name="question" maxlength="2000" rows="3" placeholder="Ask anything. Paste a screenshot here (Ctrl+V) or attach one below."></textarea>
+        </label>
+        <input type="file" id="ask-file" accept="image/png,image/jpeg,image/webp">
+        <img id="ask-preview" alt="" hidden>
+        <button type="submit" class="askbtn">Ask the agent</button>
+      </form>
+      <script>
+        (() => {
+          const hidden = document.getElementById('ask-image');
+          const preview = document.getElementById('ask-preview');
+          const take = (file) => {
+            if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) return;
+            const r = new FileReader();
+            r.onload = () => { hidden.value = r.result; preview.src = r.result; preview.hidden = false; };
+            r.readAsDataURL(file);
+          };
+          document.getElementById('ask-file').addEventListener('change', (e) => take(e.target.files[0]));
+          document.getElementById('ask').addEventListener('paste', (e) => {
+            const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'));
+            if (item) { e.preventDefault(); take(item.getAsFile()); }
+          });
+        })();
+      </script>
       <form method="post" action="/approve/${encodeURIComponent(lock.lockId)}/dismiss" class="dismiss">
         <input type="hidden" name="t" value="${esc(token ?? '')}">
         <button type="submit">Dismiss without deciding</button>
@@ -79,6 +110,10 @@ export function renderApprovalPage(input: ApprovalPageInput): string {
   .dismiss button{background:none;border:0;color:#555;text-decoration:underline;cursor:pointer;font:inherit;font-size:14px;padding:0}
   .done{padding:14px;border-radius:12px;background:#fff;border:1.5px solid var(--cobalt)}
   .note{padding:14px;border-radius:12px;background:#fff}
+  .ask{margin:24px 0 0;padding-top:16px;border-top:1px solid #ccc}
+  .ask textarea{display:block;width:100%;margin-top:4px;padding:10px;border:1px solid #ccc;border-radius:8px;font:inherit}
+  #ask-preview{display:block;max-width:100%;max-height:200px;margin:10px 0;border-radius:8px}
+  .askbtn{margin-top:10px;padding:10px 14px;border:1.5px solid var(--ink);border-radius:10px;background:#fff;font:inherit;cursor:pointer}
 </style></head>
 <body><main>
 <div class="brand">TL<b>D</b>R · Decide</div>
