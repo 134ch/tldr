@@ -20,11 +20,15 @@ Do not stop for trivial choices (naming, formatting) or things the person alread
    - `title`: the question, one line, starting with a verb ("Pick a session store").
    - `lines`: up to 3 short lines of context.
    - `options`: 2 to 4. Each has a short `label` (no commas, under 40 characters), a one-line `summary` with the tradeoff, and `recommended: true` on at most one. Put the safest reversible option first when unsure.
-3. **Wait.** Call `tldr_await_decision` with the `lockId`. If it returns `pending`, call it again. Do not continue the task, and do not choose for the person.
+3. **Wait.** Call `tldr_await_decision` with the `lockId`. Do not continue the task, and do not choose for the person. What it returns:
+   - `pending`: call it again.
+   - `question`: the person asked something before deciding (maybe with a screenshot attached as an image). Answer it in a short reply, grounded in this task, then call `tldr_await_decision` again.
+   - `paused`: the person closed the form to talk to you, often to paste a screenshot. End your turn. When they write, answer (read any image they pasted), then call `tldr_await_decision` again so they can choose.
+   - `committed`: go to step 5. If it carries a `note`, follow it.
 4. **Tell the person how to answer** if they do not see a prompt: run `node ${CLAUDE_PLUGIN_ROOT}/packages/cli/src/cli.ts pending` and then `decide <lockId>` (or `tldr pending` if the CLI is linked) in a second terminal.
-5. **Continue** with the option returned. Mention the choice in one line.
+5. **Continue** with the option returned. Mention the choice (and note, if any) in one line.
 
-If the person asks a question about an option while it is waiting, use `tldr_ask_in_lock` instead of answering in chat.
+If the person asks a question in the chat while a decision is open, answer it, then call `tldr_await_decision` again. The lock stays open until they choose.
 
 ## Rules
 - Never call `tldr_decide_commit`. It is for the person only.
