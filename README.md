@@ -65,13 +65,13 @@ node ~/tldr/packages/cli/src/cli.ts pending
 node ~/tldr/packages/cli/src/cli.ts decide <LOCK_ID>
 ```
 
-If you start TLDR with `--http`, it also prints a link to a page where you can answer in the browser:
+The browser page is for other clients. The plugin doesn't open it. Start TLDR from a clone with `node ~/tldr/packages/mcp/src/server.ts --http`, and it prints a link for each decision:
 
 <img src="assets/decision-page.png" alt="Browser page for one decision, with fields for name and note, three options, and a box to ask the agent first" width="420">
 
 ## What happens under the hood
 
-The agent calls 2 tools, one to open the decision and one to wait for it. Your answer goes from the form straight to TLDR, so the model can't fill it in.
+The agent calls 3 tools: one to look for an earlier decision, one to open the new decision and one to wait for your answer. Your answer goes from the form straight to TLDR, so the model can't fill it in.
 
 In the diagram, TLDR is a small program on your computer. Its technical name is a local MCP server, which is how Claude Code connects to tools.
 
@@ -97,13 +97,13 @@ sequenceDiagram
     T-->>A: status "committed", choice and note
 ```
 
-Every saved decision has the options, your choice, your note, who answered, the time and a SHA-256 receipt. To read the log, run `node ~/tldr/packages/cli/src/cli.ts ledger list`.
+Every saved decision has the options, your choice, your note, the time and a short ID made from a SHA-256 hash. It also records who answered. From the Claude Code form that is always `human`, because the form doesn't ask for your name. To read the log, run `node ~/tldr/packages/cli/src/cli.ts ledger list`.
 
 Claude Code's built-in `AskUserQuestion` still works next to TLDR. It has no separate question field and no decision log, which are the 2 reasons this project exists.
 
 ## Other clients
 
-Everything except the plugin runs from a clone. There is no `npm install` step.
+Apart from the plugin and TLDR Cloud, everything here runs from a clone of the repo. There is no `npm install` step.
 
 ```bash
 git clone https://github.com/134ch/tldr ~/tldr
@@ -112,8 +112,8 @@ git clone https://github.com/134ch/tldr ~/tldr
 | Client | What to run |
 | --- | --- |
 | Claude Desktop, Gemini CLI, Antigravity | TLDR on your computer, added to the app's MCP config |
-| ChatGPT, Claude.ai | TLDR on your computer with `--http`, behind an HTTPS tunnel. They run in the cloud and can't reach your laptop directly |
-| Slack, Discord, Telegram, GitHub, GitLab | The gateway, `tldr channels serve`, with your own bot or token |
+| ChatGPT, Claude.ai | TLDR on your computer with `--http`, behind an HTTPS tunnel. They run in the cloud and can't reach your laptop directly. Read the warning in the setup first |
+| Slack, Discord, Telegram, GitHub pull requests (PRs), GitLab merge requests (MRs) | The gateway, `node packages/cli/src/cli.ts channels serve`, with your own bot or token |
 | Scripts and CI | The CLI |
 
 <details>
@@ -130,11 +130,11 @@ then tldr_await_decision, and wait for my answer. Never choose for me.
 
 No form on screen? Decide from a second terminal with `node ~/tldr/packages/cli/src/cli.ts pending` and `decide <lockId>`. In `--http` mode, open the `/approve/...` link the server prints.
 
-Choose either the **Zero-Install Remote Open-Core MCP** (`https://thetldr.app/mcp`) or the **Local Apache-2.0 Stdio / HTTP MCP** (`packages/mcp/src/server.ts`). Both render the host-adaptive `ui://tldr/decision-card` (`claude` warm parchment/terracotta, `chatgpt` crisp monochrome, `gemini` Google cobalt) via `hostTheme` / `?host=claude|chatgpt|gemini` and `ui/initialize` context detection.
+There are 2 ways to connect. **TLDR Cloud**: we host it, and you need a workspace key. **On your computer**: free, no account.
 
-### Option A: Hosted remote MCP (`https://thetldr.app/mcp`, TLDR Cloud early access)
+### Option A: TLDR Cloud (early access)
 
-The hosted server needs a workspace key (`tldr_wk_...`). Every call is scoped to that workspace.
+TLDR Cloud needs a workspace key (`tldr_wk_...`). Every call is scoped to that workspace.
 
 | Client | Configuration |
 | --- | --- |
@@ -154,11 +154,11 @@ The hosted server needs a workspace key (`tldr_wk_...`). Every call is scoped to
 }
 ```
 
-No key yet? Run the local server below; it needs no account.
+No key yet? Use Option B, which needs no account.
 
-### Option B: Local Apache-2.0 Stdio & Self-Hosted HTTP MCP
+### Option B: On your computer (free)
 
-Start the local MCP server directly via `npm run mcp` (stdio) or `node packages/mcp/src/server.ts`. Replace `/ABSOLUTE/PATH/TO/tldr` below with your local clone path (or use `npx -y @134ch/tldr-mcp` once published).
+Start TLDR with `npm run mcp` (stdio) or `node packages/mcp/src/server.ts`. Replace `/ABSOLUTE/PATH/TO/tldr` below with your local clone path (or use `npx -y @134ch/tldr-mcp` once published).
 
 #### 1. Gemini (Gemini CLI / Antigravity `mcp_config.json`)
 
@@ -216,11 +216,14 @@ Endpoints exposed:
 
 To connect ChatGPT Developer Mode to your local server instead of `https://thetldr.app/mcp`, expose port `3333` over HTTPS (for example `cloudflared tunnel --url http://127.0.0.1:3333` or `ngrok http 3333`) and configure the connector URL as `https://<your-tunnel-host>/mcp`.
 
+> [!WARNING]
+> The local version has no login. Anyone who has this URL can read your decision log, delete it and approve decisions. Keep the URL private and stop the tunnel when you finish.
+
 ### Exposed MCP Tools & UI Resource
 
 - **UI Resource (`SEP-1865`)**: `ui://tldr/decision-card` (`text/html;profile=mcp-app`) rendered via `renderDecisionCardHtml({ hostTheme })`
 - **Tools**:
-  1. `tldr_trim`: Distill verbose text into a 3-line `DecisionBrief` with options & speculative chips.
+  1. `tldr_trim`: Distill verbose text into a 3-line `DecisionBrief` with options and suggested questions.
   2. `tldr_lock_decision`: Lock the agent on one decision (accepts `rawText` or structured `title`/`lines`/`options`, plus optional `notify` targets such as `slack:C0123` or `github:owner/repo#12`) attached to `ui://tldr/decision-card`.
   3. `tldr_ask_in_lock`: Answer `chip`, `stt` (`base64Audio`), or `vision` (`base64Image`) questions inside the lock, from the proposal text, without adding them to the agent's context.
   4. `tldr_await_decision`: The agent waits here until a person decides. Returns `pending`, `committed` (with the option and signer) or `cancelled`.
@@ -236,7 +239,7 @@ Run the local server with `--db <path>` (the CLI's `tldr mcp` does this from `tl
 
 <br>
 
-`tldr channels serve` runs a small bot gateway next to your MCP server. It posts every waiting decision to your chat or PR, takes the click or comment back through the platform's signed webhook, commits it as that person, and updates the card everywhere once someone decides.
+`node packages/cli/src/cli.ts channels serve` runs a small bot gateway next to TLDR on your computer. It posts every waiting decision to your chat or PR, takes the click or comment back through the platform's signed webhook, commits it as that person, and updates the card everywhere once someone decides.
 
 ```bash
 TLDR_SLACK_BOT_TOKEN=xoxb-... TLDR_SLACK_SIGNING_SECRET=... TLDR_SLACK_CHANNEL=C0123 \
@@ -256,7 +259,7 @@ Set only the channels you use. Webhook URLs to give each platform (expose the po
 
 Slack, Telegram and Discord get every decision in the default channel. GitHub and GitLab only get decisions the agent targets with `notify: ["github:owner/repo#12"]` or `notify: ["gitlab:group/project!7"]`; people decide there by commenting `/tldr choose b`. Only repo collaborators (GitHub) or Developer+ members (GitLab) are counted, and a `tldr/decision` commit status turns green when the decision is made.
 
-To hold a merge until someone decides, make `tldr/decision` a required status check in your branch rules.
+To hold a merge until someone decides, make `tldr/decision` a required status check in your branch rules. A required check blocks every pull request that has no TLDR decision, so use it only on branches where each one needs a decision.
 
 </details>
 
@@ -267,7 +270,7 @@ To hold a merge until someone decides, make `tldr/decision` a required status ch
 
 Run directly with Node 22 via [`packages/cli/src/cli.ts`](packages/cli/src/cli.ts) (or via the `tldr` bin when linked/installed). Omitting `--relay` runs **100% locally** against your own SQLite ledger (default `~/.tldr/ledger.sqlite`) with zero external network calls.
 
-### Local-First Mode (Apache-2.0, Zero Cloud Egress)
+### On your computer
 
 ```bash
 # 1. Initialize workspace config (tldr.config.json) & print Remote + Local MCP instructions
@@ -303,9 +306,9 @@ node packages/cli/src/cli.ts mcp
 node packages/cli/src/cli.ts mcp --http --port 3333 --db ./tldr-ledger.sqlite
 ```
 
-### Open-Core Cloud Relay Mode (`--relay https://thetldr.app`)
+### With TLDR Cloud
 
-Provision an API key (`tldr_wk_...`) at [`https://thetldr.app/access.html`](https://thetldr.app/access.html) to sync decisions across EU-jurisdiction D1 (`tldr-cloud-eu`), Workers AI STT/Vision, and enterprise team channels:
+TLDR Cloud needs a workspace key (`tldr_wk_...`). Keys go to teams from the [waitlist](https://thetldr.app/#cloud). With a key, connect the CLI like this:
 
 ```bash
 # 1. Bind workspace to the hosted Cloud Relay (writes relay_endpoint, mcp_url, and api_key to tldr.config.json)
@@ -336,6 +339,8 @@ node packages/cli/src/cli.ts ledger list --workspace acme-eng --relay https://th
 | `TLDR_ASK_MODEL` | Set to `anthropic` to let a model answer questions inside a card. Needs `ANTHROPIC_API_KEY` | Off |
 | `TLDR_ASK_MODEL_ID` | Model for those answers | `claude-haiku-5-5` |
 
+All your projects share one log by default. Set `TLDR_DB` to a different path to keep a project separate.
+
 The gateway has its own variables, listed under **Run the bot gateway** above.
 
 By default TLDR makes no network calls. It does when you run the gateway, use `--relay` or TLDR Cloud, or set `TLDR_ASK_MODEL`. Your agent still sends its own traffic to its provider, including any question or screenshot you give it.
@@ -347,7 +352,7 @@ By default TLDR makes no network calls. It does when you run the gateway, use `-
 
 - **Images and audio are not saved**: `EphemeralSttEngine` and `EphemeralVisionEngine` process raw `Uint8Array` buffers in memory and zero-fill every byte inside `finally {}` (`purgeEphemeralBuffer`).
 - **Card questions stay in the card**: quick questions answered inside a card come from the proposal text and are deleted when you decide. Questions you send with *Ask first* go to your agent, because it is the one answering.
-- **Signed Async Callbacks**: the channel gateway rejects any Slack (HMAC-SHA256), GitHub (HMAC-SHA256), Discord (Ed25519), Telegram (secret token) or GitLab (token) webhook that is not signed by the platform, using constant-time comparison.
+- **Verified webhooks**: the gateway rejects any request that fails the platform's check. Slack, GitHub and Discord sign requests. Telegram and GitLab send a secret token.
 - **Human-only commits**: see [Who can approve](#who-can-approve).
 - **Right to Erasure & Portability**: `SqliteDecisionLedger.eraseWorkspace(workspace)` (GDPR Art. 17) hard-deletes all workspace rows, and `exportWorkspaceJson(workspace)` (Art. 20) produces portable JSON exports.
 
@@ -357,16 +362,16 @@ To let a model write the answers inside a card, set `TLDR_ASK_MODEL=anthropic` a
 
 ## Who can approve
 
-The agent has no tool that approves a decision. `tldr_decide_commit` needs a one-time token that goes to the card's UI and is left out of what the model sees. The other ways to answer are the client's form, the CLI, the browser page and signed webhooks from a channel.
+The agent has no tool that approves a decision. It does have a tool that can erase the log, so keep an export if you need a permanent record. `tldr_decide_commit` needs a one-time token that goes to the card's UI and is left out of what the model sees. The other ways to answer are the client's form, the CLI, the browser page and verified webhooks from a chat app, GitHub or GitLab. If you open `--http` to the internet, this protection no longer holds, because `/mcp` has no login.
 
 > [!WARNING]
-> An agent with a shell on the same machine can run `tldr decide` or edit the SQLite file. If you need to rule that out, run TLDR where the agent can't write.
+> An agent with a shell on the same machine can run the CLI's `decide` command or edit the SQLite file. If you need to rule that out, run TLDR where the agent can't write.
 
 ## Known limits
 
 - Audio isn't transcribed out of the box. `packages/stt-vision` accepts audio, and you have to connect your own speech endpoint in code.
 - Screenshots are read by your agent, through the chat or the browser page. The image box inside the MCP card only checks the file.
-- On GitHub and GitLab you answer with a comment, `/tldr choose a`. To block a merge, make `tldr/decision` a required status check.
+- On GitHub and GitLab you answer with a comment, `/tldr choose a`. The `tldr/decision` check applies to one commit, so a new push needs a new decision.
 - There is no npm package yet.
 
 ## Roadmap
