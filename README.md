@@ -66,13 +66,17 @@ Everything below runs on your machine. No account, no API key. Needs **Node.js >
 
 ### Claude Code, step by step
 
-```bash
-# 1. Install once
-git clone https://github.com/134ch/tldr ~/tldr
-claude mcp add tldr --scope user -- node ~/tldr/packages/mcp/src/server.ts
+```text
+# 1. Install the plugin (once). Inside Claude Code:
+/plugin marketplace add 134ch/tldr
+/plugin install tldr@tldr
 ```
 
-2. **Tell Claude when to use it.** Claude Code reads `CLAUDE.md` (in your project root, or `~/.claude/CLAUDE.md` for every project). Paste:
+The plugin adds the `tldr` skill (tells Claude when to stop and ask) and the local TLDR MCP server (the decision tools). No account, no key.
+
+Prefer no plugin? `git clone https://github.com/134ch/tldr ~/tldr` and `claude mcp add tldr --scope user -- node ~/tldr/packages/mcp/src/server.ts`.
+
+2. **Optional with the plugin, needed without it: tell Claude when to use TLDR.** The plugin skill already does this. Without the plugin, Claude Code reads `CLAUDE.md` (in your project root, or `~/.claude/CLAUDE.md` for every project). Paste:
 
    ```text
    When you need me to choose between options, call tldr_lock_decision,
