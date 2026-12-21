@@ -7,9 +7,9 @@
 
 # TLDR
 
-TLDR is an MCP server and Claude Code plugin that makes an agent stop and wait for a person at decision points. The agent sends 2 to 4 options, you answer in a form, and the answer is saved in a local SQLite log that the agent can search later.
+TLDR is a Claude Code plugin that makes an agent stop and wait for a person at decision points. The agent sends 2 to 4 options, you answer in a form, and the answer is saved in a local SQLite log that the agent can search later.
 
-It runs on Node.js 22.23.5 or newer with no npm dependencies. License: Apache-2.0. For a visual demo, see [thetldr.app](https://thetldr.app).
+Everything runs on your computer. Claude Code starts and stops TLDR for you, so there is nothing to host or keep running. You need Node.js 22.23.5 or newer. License: Apache-2.0. For a visual demo, see [thetldr.app](https://thetldr.app).
 
 **On this page:** [Quick start](#quick-start) · [Answer a decision](#answer-a-decision) · [What happens under the hood](#what-happens-under-the-hood) · [Other clients](#other-clients) · [Configuration](#configuration) · [Limits](#known-limits) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
@@ -65,18 +65,20 @@ node ~/tldr/packages/cli/src/cli.ts pending
 node ~/tldr/packages/cli/src/cli.ts decide <LOCK_ID>
 ```
 
-In `--http` mode the server also prints a link to a page where you can answer in the browser:
+If you start TLDR with `--http`, it also prints a link to a page where you can answer in the browser:
 
 <img src="assets/decision-page.png" alt="Browser page for one decision, with fields for name and note, three options, and a box to ask the agent first" width="420">
 
 ## What happens under the hood
 
-The agent calls 2 tools, one to open the decision and one to wait for it. Your answer goes from the form to the server, so the model can't fill it in.
+The agent calls 2 tools, one to open the decision and one to wait for it. Your answer goes from the form straight to TLDR, so the model can't fill it in.
+
+In the diagram, TLDR is a small program on your computer. Its technical name is a local MCP server, which is how Claude Code connects to tools.
 
 ```mermaid
 sequenceDiagram
     participant A as Agent
-    participant T as TLDR server
+    participant T as TLDR (on your computer)
     participant P as You
     A->>T: tldr_ledger_manage (lookup)
     T-->>A: earlier decision, if one is similar
@@ -109,13 +111,13 @@ git clone https://github.com/134ch/tldr ~/tldr
 
 | Client | What to run |
 | --- | --- |
-| Claude Desktop, Gemini CLI, Antigravity | Local MCP server over stdio |
-| ChatGPT, Claude.ai | The same server with `--http`, behind an HTTPS tunnel. They run in the cloud and can't reach your laptop directly |
+| Claude Desktop, Gemini CLI, Antigravity | TLDR on your computer, added to the app's MCP config |
+| ChatGPT, Claude.ai | TLDR on your computer with `--http`, behind an HTTPS tunnel. They run in the cloud and can't reach your laptop directly |
 | Slack, Discord, Telegram, GitHub, GitLab | The gateway, `tldr channels serve`, with your own bot or token |
 | Scripts and CI | The CLI |
 
 <details>
-<summary><b>Claude Desktop, Gemini, ChatGPT, and the hosted server</b></summary>
+<summary><b>Claude Desktop, Gemini, ChatGPT, and TLDR Cloud</b></summary>
 
 <br>
 
@@ -336,7 +338,7 @@ node packages/cli/src/cli.ts ledger list --workspace acme-eng --relay https://th
 
 The gateway has its own variables, listed under **Run the bot gateway** above.
 
-By default the server makes no network calls. It does when you run the gateway, use `--relay` or the hosted server, or set `TLDR_ASK_MODEL`. Your agent still sends its own traffic to its provider, including any question or screenshot you give it.
+By default TLDR makes no network calls. It does when you run the gateway, use `--relay` or TLDR Cloud, or set `TLDR_ASK_MODEL`. Your agent still sends its own traffic to its provider, including any question or screenshot you give it.
 
 <details>
 <summary><b>Security and GDPR details</b></summary>
@@ -401,7 +403,7 @@ The tests use Node's built-in runner, and there is no build step.
 | Package | What it does |
 | --- | --- |
 | [`packages/core`](packages/core/) | Turns long text into a decision, holds the lock, saves the result in SQLite |
-| [`packages/mcp`](packages/mcp/) | MCP server and decision card for Claude, ChatGPT and Gemini |
+| [`packages/mcp`](packages/mcp/) | The local program Claude Code starts, and the decision card |
 | [`packages/cli`](packages/cli/) | The `tldr` command: `trim`, `lock`, `pending`, `decide`, `ledger`, `channels serve` |
 | [`packages/channels`](packages/channels/) | Slack, Discord, Telegram, GitHub and GitLab |
 | [`packages/stt-vision`](packages/stt-vision/) | In-memory image and audio handling. Transcription needs your own speech endpoint |
