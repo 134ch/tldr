@@ -409,10 +409,15 @@ test('Stdio MCP subprocess roundtrip: initialize, resources, all 5 tools, zero l
         'tldr_trim',
         'tldr_lock_decision',
         'tldr_ask_in_lock',
+        'tldr_await_decision',
         'tldr_decide_commit',
         'tldr_ledger_manage'
       ]
     );
+    const decideToolMeta = tools.find((t) => t.name === 'tldr_decide_commit')?._meta as {
+      ui: { visibility: string[] };
+    };
+    assert.deepEqual(decideToolMeta.ui.visibility, ['app']);
     const lockToolMeta = tools.find((t) => t.name === 'tldr_lock_decision')?._meta as {
       ui: { resourceUri: string };
     };
@@ -434,10 +439,16 @@ test('Stdio MCP subprocess roundtrip: initialize, resources, all 5 tools, zero l
     });
     const lockResultObj = lockRes.result as {
       structuredContent: { lockId: string; stage: string; brief: { options: Array<{ id: string }> } };
-      _meta: { ui: { resourceUri: string } };
+      _meta: { ui: { resourceUri: string }; 'tldr/approval': { token: string } };
+      content: Array<{ text: string }>;
     };
     assert.equal(lockResultObj._meta.ui.resourceUri, TLDR_UI_RESOURCE_URI);
     assert.equal(lockResultObj.structuredContent.stage, 'LOCK');
+    const approvalToken = lockResultObj._meta['tldr/approval'].token;
+    assert.ok(approvalToken.length >= 20);
+    // The token must never reach the model-visible parts of the result.
+    assert.ok(!JSON.stringify(lockResultObj.structuredContent).includes(approvalToken));
+    assert.ok(!lockResultObj.content[0]!.text.includes(approvalToken));
     const lockId = lockResultObj.structuredContent.lockId;
     const firstOptionId = lockResultObj.structuredContent.brief.options[0]!.id;
 
@@ -485,12 +496,28 @@ test('Stdio MCP subprocess roundtrip: initialize, resources, all 5 tools, zero l
     assert.equal(visionData.bufferZeroed, true);
     assert.equal(visionData.attachmentSha256, expectedPngSha);
 
-    // 9. tldr_decide_commit
+    // 9a. The agent cannot commit for the human.
+    const agentCommitRes = await sendRpc('tools/call', {
+      name: 'tldr_decide_commit',
+      arguments: { lockId, selectedOptionId: firstOptionId, signer: '@agent-itself' }
+    });
+    assert.equal((agentCommitRes.result as { isError: boolean }).isError, true);
+    const pendingRes = await sendRpc('tools/call', {
+      name: 'tldr_await_decision',
+      arguments: { lockId, timeoutSeconds: 0 }
+    });
+    assert.equal(
+      (pendingRes.result as { structuredContent: { status: string } }).structuredContent.status,
+      'pending'
+    );
+
+    // 9b. The card commits with the approval token.
     const commitRes = await sendRpc('tools/call', {
       name: 'tldr_decide_commit',
       arguments: {
         lockId,
         selectedOptionId: firstOptionId,
+        approvalToken,
         signer: '@lead-eng',
         channel: 'mcp-stdio',
         visualAttachmentSha256: expectedPngSha
@@ -502,6 +529,15 @@ test('Stdio MCP subprocess roundtrip: initialize, resources, all 5 tools, zero l
     assert.equal(commitData.sideQueriesPurged, 3);
     assert.equal(commitData.visualAttachmentSha256, expectedPngSha);
     assert.match(String(commitData.ledgerSha256), /^[a-f0-9]{12}$/);
+
+    const awaitedRes = await sendRpc('tools/call', {
+      name: 'tldr_await_decision',
+      arguments: { lockId, timeoutSeconds: 1 }
+    });
+    const awaited = (awaitedRes.result as { structuredContent: Record<string, unknown> }).structuredContent;
+    assert.equal(awaited.status, 'committed');
+    assert.equal(awaited.selectedOptionId, firstOptionId);
+    assert.equal(awaited.signer, '@lead-eng');
 
     // Clarifying a closed lock must return isError: true
     const closedAskRes = await sendRpc('tools/call', {
@@ -633,7 +669,7 @@ test('Streamable HTTP MCP subprocess (--http --port 0): /health, /ui/decision-ca
     const healthJson = (await healthRes.json()) as { ok: boolean; transport: string; tools: string[] };
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.transport, 'streamable-http');
-    assert.equal(healthJson.tools.length, 5);
+    assert.equal(healthJson.tools.length, 6);
 
     // 3. GET /ui/decision-card (+ ?host=claude|chatgpt|gemini)
     const uiRes = await fetch(`${baseUrl}/ui/decision-card`);
@@ -709,7 +745,7 @@ test('Streamable HTTP MCP subprocess (--http --port 0): /health, /ui/decision-ca
       method: 'tools/list'
     });
     const toolsBody = (await toolsHttp.json()) as { result: { tools: Array<{ name: string }> } };
-    assert.equal(toolsBody.result.tools.length, 5);
+    assert.equal(toolsBody.result.tools.length, 6);
 
     // 7. resources/read
     const readHttp = await postMcp({
@@ -734,10 +770,12 @@ test('Streamable HTTP MCP subprocess (--http --port 0): /health, /ui/decision-ca
     const lockJson = (await lockHttp.json()) as {
       result: {
         structuredContent: { lockId: string; brief: { options: Array<{ id: string }> } };
-        _meta: { ui: { resourceUri: string } };
+        _meta: { ui: { resourceUri: string }; 'tldr/approval': { token: string; url: string } };
       };
     };
     assert.equal(lockJson.result._meta.ui.resourceUri, TLDR_UI_RESOURCE_URI);
+    const httpApproval = lockJson.result._meta['tldr/approval'];
+    assert.match(httpApproval.url, /\/approve\/lock-/);
     const lockId = lockJson.result.structuredContent.lockId;
     const optId = lockJson.result.structuredContent.brief.options[0]!.id;
 
@@ -775,6 +813,7 @@ test('Streamable HTTP MCP subprocess (--http --port 0): /health, /ui/decision-ca
         arguments: {
           lockId,
           selectedOptionId: optId,
+          approvalToken: httpApproval.token,
           signer: '@http-reviewer',
           channel: 'chatgpt-http'
         }

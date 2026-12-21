@@ -95,3 +95,13 @@ export type {
   DiscordRenderedMessage,
   DiscordAdapterOptions
 } from './discord.ts';
+
+export {
+  ChannelGateway,
+  gatewayOptionsFromEnv,
+  parseCommentCommand,
+  parseNotifyTarget,
+  runChannelGateway,
+  verifyDiscordSignature
+} from './gateway.ts';
+export type { GatewayOptions, GatewayRequest, GatewayResponse } from './gateway.ts';

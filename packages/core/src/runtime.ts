@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type {
   CommitWithHash,
   DecisionBrief,
@@ -8,13 +8,34 @@ import type {
   EphemeralQueryMode,
   LockEnvelope,
 } from './index.ts';
-import { SqliteDecisionLedger } from './ledger.ts';
+import { SqliteDecisionLedger, type StoredLock } from './ledger.ts';
+import { answerGrounded, buildAskContext, type AskAnswerFn } from './ask.ts';
+import { resolveOption } from './options.ts';
 import { trimProposal, type TrimProposalOptions } from './trim.ts';
 
 export interface TldrRuntimeOptions {
   readonly ledger?: SqliteDecisionLedger;
   readonly workspace?: string;
   readonly distillerFn?: (rawProse: string) => Promise<DecisionBrief>;
+  /** Optional LLM answerer for in-lock questions. Falls back to the grounded answerer. */
+  readonly answerFn?: AskAnswerFn;
+}
+
+export interface LockOptions {
+  /** Original proposal text. Kept only until the decision is made, to answer questions. */
+  readonly sourceText?: string;
+  /** Extra places to post the decision (see LockEnvelope.notify). */
+  readonly notify?: readonly string[];
+}
+
+export interface AwaitDecisionResult {
+  readonly lockId: string;
+  readonly status: 'pending' | 'committed' | 'cancelled';
+  readonly commit?: CommitWithHash;
+}
+
+export function hashApprovalToken(token: string): string {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
 interface EphemeralQueryRecord {
@@ -30,124 +51,7 @@ interface InternalLockState {
   closed: boolean;
 }
 
-function tokenizeWords(text: string): Set<string> {
-  return new Set(
-    text
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter((w) => w.length >= 2)
-  );
-}
-
-function tokenOverlap(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
-  let count = 0;
-  for (const token of a) {
-    if (b.has(token)) count += 1;
-  }
-  return count;
-}
-
-function answerFromEnvelope(
-  envelope: LockEnvelope,
-  mode: EphemeralQueryMode,
-  query: string,
-  attachmentSha256?: string
-): string {
-  const brief = envelope.brief;
-  const trimmedQuery = query.trim();
-  const qLower = trimmedQuery.toLowerCase();
-  const scopeTag =
-    mode === 'vision'
-      ? `[vision:${envelope.lockId}${attachmentSha256 ? ` sha256:${attachmentSha256.slice(0, 12)}` : ''}] `
-      : '';
-
-  const exactChip = brief.chips.find(
-    (chip) =>
-      chip.id.toLowerCase() === qLower || chip.label.toLowerCase() === qLower
-  );
-  if (exactChip) {
-    return `${scopeTag}${exactChip.cachedAnswer}`;
-  }
-
-  const chipByIntent = (chipId: string) =>
-    brief.chips.find((c) => c.id.toLowerCase() === chipId);
-
-  if (/\b(why|reason|rationale|because|purpose|justify)\b/i.test(qLower)) {
-    const chip = chipByIntent('why') ?? brief.chips[0];
-    if (chip) return `${scopeTag}${chip.cachedAnswer}`;
-  }
-
-  if (/\b(revers|rollback|roll\s*back|undo|revert|recover|backout)\b/i.test(qLower)) {
-    const chip = chipByIntent('reversibility') ?? brief.chips[2] ?? brief.chips[0];
-    if (chip) return `${scopeTag}${chip.cachedAnswer}`;
-  }
-
-  if (/\b(impact|effect|risk|blast|scope|latency|cost|downtime|affect|traffic)\b/i.test(qLower)) {
-    const chip = chipByIntent('impact') ?? brief.chips[1] ?? brief.chips[0];
-    if (chip) return `${scopeTag}${chip.cachedAnswer}`;
-  }
-
-  if (/\b(precedent|history|past|previous|earlier|prior)\b/i.test(qLower)) {
-    if (envelope.precedentMatch) {
-      const p = envelope.precedentMatch;
-      return `${scopeTag}Matched precedent ${p.precedentId} (score ${p.similarityScore}, by ${p.committedBy}): ${p.summary}`;
-    }
-    return `${scopeTag}No prior committed precedent matched "${brief.title}" in this workspace.`;
-  }
-
-  const queryTokens = tokenizeWords(trimmedQuery);
-
-  let matchedOption = brief.options.find(
-    (opt) =>
-      opt.id.toLowerCase() === qLower ||
-      opt.label.toLowerCase() === qLower ||
-      qLower.includes(opt.id.toLowerCase()) ||
-      qLower.includes(opt.label.toLowerCase())
-  );
-
-  if (!matchedOption && queryTokens.size > 0) {
-    let bestOptScore = 0;
-    for (const opt of brief.options) {
-      const optTokens = tokenizeWords(`${opt.label} ${opt.summary}`);
-      const overlap = tokenOverlap(queryTokens, optTokens);
-      if (overlap > bestOptScore && overlap >= 2) {
-        bestOptScore = overlap;
-        matchedOption = opt;
-      }
-    }
-  }
-
-  if (matchedOption) {
-    const revText = matchedOption.reversible === false ? 'irreversible' : 'reversible';
-    const recText = matchedOption.recommended ? ' (recommended)' : '';
-    return `${scopeTag}Option "${matchedOption.label}"${recText} [${revText}]: ${matchedOption.summary}`;
-  }
-
-  let bestChip = brief.chips[0];
-  let bestChipScore = -1;
-  for (const chip of brief.chips) {
-    const score = tokenOverlap(
-      queryTokens,
-      tokenizeWords(`${chip.id} ${chip.label} ${chip.cachedAnswer}`)
-    );
-    if (score > bestChipScore) {
-      bestChipScore = score;
-      bestChip = chip;
-    }
-  }
-
-  if (bestChip && bestChipScore > 0) {
-    return `${scopeTag}${bestChip.cachedAnswer}`;
-  }
-
-  const recommended = brief.options.find((o) => o.recommended) ?? brief.options[0];
-  const recNote = recommended
-    ? ` Recommended: ${recommended.label} — ${recommended.summary}`
-    : '';
-  const queryEcho = trimmedQuery ? `Re "${trimmedQuery}": ` : '';
-  return `${scopeTag}${queryEcho}${brief.lines[0]} ${brief.lines[1]}${recNote}`.trim();
-}
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * Transactional TRIM -> LOCK -> DECIDE -> RUN execution runtime.
@@ -157,14 +61,17 @@ function answerFromEnvelope(
  */
 export class TldrDecisionRuntime implements DecisionRuntime {
   readonly ledger: SqliteDecisionLedger;
-  private readonly workspace: string;
+  readonly workspace: string;
   private readonly distillerFn?: ((rawProse: string) => Promise<DecisionBrief>) | undefined;
+  private readonly answerFn?: AskAnswerFn | undefined;
   private readonly locks = new Map<string, InternalLockState>();
+  private readonly approvalTokens = new Map<string, string>();
 
   constructor(opts?: TldrRuntimeOptions) {
     this.ledger = opts?.ledger ?? new SqliteDecisionLedger(':memory:');
     this.workspace = opts?.workspace ?? 'default';
     this.distillerFn = opts?.distillerFn;
+    this.answerFn = opts?.answerFn;
   }
 
   async trim(rawProse: string, opts?: TrimProposalOptions): Promise<DecisionBrief> {
@@ -179,9 +86,18 @@ export class TldrDecisionRuntime implements DecisionRuntime {
     return trimProposal(rawProse, opts);
   }
 
+  /**
+   * Locks the agent on one decision. The lock is persisted as `pending` in the
+   * ledger so a human can approve it from any surface that shares the ledger
+   * (card, CLI, approval page, Slack/Telegram/Discord/GitHub/GitLab gateway).
+   *
+   * A one-time approval token is generated for the lock. Hand it only to human
+   * surfaces (never to the agent): `getApprovalToken(lockId)`.
+   */
   async lock(
     brief: DecisionBrief,
-    agentRunId = 'agent-default'
+    agentRunId = 'agent-default',
+    opts?: LockOptions
   ): Promise<LockEnvelope> {
     if (!brief.decisionId.trim()) {
       throw new Error('DecisionBrief.decisionId must be non-empty.');
@@ -208,7 +124,12 @@ export class TldrDecisionRuntime implements DecisionRuntime {
       brief,
       createdAtIso: new Date().toISOString(),
       ...(precedentMatch !== undefined ? { precedentMatch } : {}),
+      ...(opts?.notify && opts.notify.length > 0 ? { notify: [...opts.notify] } : {}),
     };
+
+    const token = randomBytes(18).toString('base64url');
+    this.approvalTokens.set(lockId, token);
+    this.ledger.saveLock(envelope, this.workspace, hashApprovalToken(token), opts?.sourceText);
 
     this.locks.set(lockId, {
       envelope,
@@ -219,8 +140,49 @@ export class TldrDecisionRuntime implements DecisionRuntime {
     return envelope;
   }
 
+  /** The approval token for a lock created by this runtime instance (for human-facing surfaces only). */
+  getApprovalToken(lockId: string): string | undefined {
+    return this.approvalTokens.get(lockId);
+  }
+
+  /** Constant-time check of an approval token against the stored hash. */
+  verifyApprovalToken(lockId: string, token: string | undefined): boolean {
+    if (!token) return false;
+    const stored = this.ledger.getLock(lockId);
+    if (!stored) return false;
+    const a = Buffer.from(hashApprovalToken(token), 'hex');
+    const b = Buffer.from(stored.approvalTokenHash, 'hex');
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  private loadState(lockId: string): InternalLockState | undefined {
+    const stored = this.ledger.getLock(lockId);
+    if (!stored) {
+      return this.locks.get(lockId);
+    }
+    let state = this.locks.get(lockId);
+    if (!state) {
+      state = { envelope: stored.envelope, ephemeralQueries: [], closed: false };
+      this.locks.set(lockId, state);
+    }
+    if (stored.status !== 'pending' && !state.closed) {
+      this.purge(state);
+      state.closed = true;
+      state.envelope = { ...state.envelope, stage: 'RUN' };
+    }
+    return state;
+  }
+
   getLock(lockId: string): LockEnvelope | undefined {
-    return this.locks.get(lockId)?.envelope;
+    return this.loadState(lockId)?.envelope;
+  }
+
+  getStoredLock(lockId: string): StoredLock | undefined {
+    return this.ledger.getLock(lockId);
+  }
+
+  listPending(): StoredLock[] {
+    return this.ledger.listLocks(this.workspace, 'pending');
   }
 
   getEphemeralQueryCount(lockId: string): number {
@@ -233,7 +195,7 @@ export class TldrDecisionRuntime implements DecisionRuntime {
     query: string,
     attachmentSha256?: string
   ): Promise<EphemeralInquiryAnswer> {
-    const state = this.locks.get(lockId);
+    const state = this.loadState(lockId);
     if (!state) {
       throw new Error(`Unknown lockId: ${lockId}`);
     }
@@ -243,7 +205,20 @@ export class TldrDecisionRuntime implements DecisionRuntime {
       );
     }
 
-    const answer = answerFromEnvelope(state.envelope, mode, query, attachmentSha256);
+    const sourceText = this.ledger.getLock(lockId)?.sourceText;
+    const ctx = buildAskContext(state.envelope, query, sourceText);
+    let answer: string | undefined;
+    if (this.answerFn) {
+      try {
+        answer = await this.answerFn(ctx);
+      } catch {
+        answer = undefined;
+      }
+    }
+    answer ??= answerGrounded(ctx);
+    if (mode === 'vision') {
+      answer = `[vision:${lockId}${attachmentSha256 ? ` sha256:${attachmentSha256.slice(0, 12)}` : ''}] ${answer}`;
+    }
 
     state.ephemeralQueries.push({
       mode,
@@ -263,6 +238,24 @@ export class TldrDecisionRuntime implements DecisionRuntime {
     };
   }
 
+  private purge(state: InternalLockState): number {
+    const n = state.ephemeralQueries.length;
+    for (const entry of state.ephemeralQueries) {
+      entry.query = '';
+      delete entry.attachmentSha256;
+    }
+    state.ephemeralQueries.length = 0;
+    return n;
+  }
+
+  /**
+   * Commits a human decision. This is the trusted path: call it only from code
+   * that knows a human made the choice (a card click carrying the approval token,
+   * a signed Slack/Telegram/Discord/GitHub/GitLab event, a person at a terminal).
+   * Agent-facing surfaces must check `verifyApprovalToken` first.
+   *
+   * `selectedOptionId` accepts an id, number, letter (`a`, `option-a`) or label.
+   */
   async decide(
     lockId: string,
     selectedOptionId: string,
@@ -270,7 +263,7 @@ export class TldrDecisionRuntime implements DecisionRuntime {
     channel = 'cli',
     visualAttachmentSha256?: string
   ): Promise<CommitWithHash> {
-    const state = this.locks.get(lockId);
+    const state = this.loadState(lockId);
     if (!state) {
       throw new Error(`Unknown lockId: ${lockId}`);
     }
@@ -279,14 +272,16 @@ export class TldrDecisionRuntime implements DecisionRuntime {
         `Lock "${lockId}" is already closed (stage: ${state.envelope.stage}).`
       );
     }
+    if (!signer.trim()) {
+      throw new Error('A decision needs a signer (who decided).');
+    }
 
-    const chosenOption = state.envelope.brief.options.find(
-      (opt) => opt.id === selectedOptionId
-    );
-    if (!chosenOption) {
-      const validIds = state.envelope.brief.options.map((o) => o.id).join(', ');
+    let chosenOption;
+    try {
+      chosenOption = resolveOption(state.envelope.brief.options, selectedOptionId);
+    } catch (err) {
       throw new Error(
-        `Invalid selectedOptionId "${selectedOptionId}" for lock "${lockId}". Valid options: ${validIds}`
+        `Invalid selectedOptionId "${selectedOptionId}" for lock "${lockId}". ${(err as Error).message}`
       );
     }
 
@@ -294,36 +289,69 @@ export class TldrDecisionRuntime implements DecisionRuntime {
       lockId,
       decisionId: state.envelope.brief.decisionId,
       selectedOptionId: chosenOption.id,
-      signer,
+      signer: signer.trim(),
       channel,
       ...(visualAttachmentSha256 !== undefined ? { visualAttachmentSha256 } : {}),
       committedAtIso: new Date().toISOString(),
     };
 
-    const ledgerSha256 = this.ledger.recordCommit(
-      commit,
-      state.envelope.brief,
-      this.workspace
-    );
+    const sideQueriesPurged = this.purge(state);
+    const stored = this.ledger.getLock(lockId);
+    const workspace = stored?.workspace ?? this.workspace;
 
-    const sideQueriesPurged = state.ephemeralQueries.length;
-    for (const entry of state.ephemeralQueries) {
-      entry.query = '';
-      delete entry.attachmentSha256;
-    }
-    state.ephemeralQueries.length = 0;
+    const result = this.ledger.transaction(() => {
+      const ledgerSha256 = this.ledger.recordCommit(commit, state.envelope.brief, workspace);
+      const full: CommitWithHash = { ...commit, ledgerSha256, chosenOption, sideQueriesPurged };
+      if (stored && !this.ledger.closeLock(lockId, 'committed', JSON.stringify(full))) {
+        throw new Error(`Lock "${lockId}" was already decided elsewhere.`);
+      }
+      return full;
+    });
 
     state.closed = true;
-    state.envelope = {
-      ...state.envelope,
-      stage: 'RUN',
-    };
+    state.envelope = { ...state.envelope, stage: 'RUN' };
+    this.approvalTokens.delete(lockId);
+    return result;
+  }
 
-    return {
-      ...commit,
-      ledgerSha256,
-      chosenOption,
-      sideQueriesPurged,
-    };
+  /** Cancels a pending lock without a decision (e.g. the human dismissed it). */
+  cancel(lockId: string): boolean {
+    const ok = this.ledger.closeLock(lockId, 'cancelled', null);
+    const state = this.locks.get(lockId);
+    if (state) {
+      this.purge(state);
+      state.closed = true;
+    }
+    this.approvalTokens.delete(lockId);
+    return ok;
+  }
+
+  /**
+   * Blocks until a human decides (or the timeout passes). This is what an agent
+   * calls after locking: it gets the human's choice, never makes it.
+   */
+  async awaitDecision(
+    lockId: string,
+    opts?: { timeoutMs?: number; pollMs?: number; signal?: AbortSignal }
+  ): Promise<AwaitDecisionResult> {
+    const timeoutMs = Math.max(0, opts?.timeoutMs ?? 0);
+    const pollMs = Math.max(50, opts?.pollMs ?? 500);
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const stored = this.ledger.getLock(lockId);
+      if (!stored) throw new Error(`Unknown lockId: ${lockId}`);
+      if (stored.status !== 'pending') {
+        this.loadState(lockId);
+        return {
+          lockId,
+          status: stored.status,
+          ...(stored.commit ? { commit: stored.commit } : {}),
+        };
+      }
+      if (Date.now() >= deadline || opts?.signal?.aborted) {
+        return { lockId, status: 'pending' };
+      }
+      await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
+    }
   }
 }
