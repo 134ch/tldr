@@ -15,6 +15,8 @@ Everything runs on your computer. Claude Code starts and stops TLDR for you, so 
 
 ## Quick start
 
+Using something else? See the [quickstart by client](docs/quickstart.md) for Claude chat, ChatGPT, Claude Desktop, Gemini, Slack and the CLI.
+
 1. Install the plugin inside Claude Code:
 
    ```text
