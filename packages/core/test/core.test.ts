@@ -365,6 +365,21 @@ describe('TldrDecisionRuntime', () => {
 });
 
 describe('trimProposal inline options', () => {
+  test('keeps every item of "should we use A, B, or C?"', () => {
+    const brief = trimProposal('Should we use Redis, Memcached, or nothing for the session cache?');
+    assert.deepEqual(
+      brief.options.map((o) => o.label.toLowerCase()),
+      ['use redis', 'memcached', 'nothing for the session cache']
+    );
+  });
+
+  test('splits "(1) ... (2) ..." written on one line', () => {
+    const brief = trimProposal('Pick: (1) JWT tokens, stateless (2) Server sessions, stored in Redis');
+    assert.equal(brief.options.length, 2);
+    assert.equal(brief.options[0]?.label, 'JWT tokens');
+    assert.equal(brief.options[1]?.label, 'Server sessions');
+  });
+
   test('splits "Option A: ... Option B: ..." written on one line', () => {
     const brief = trimProposal('Option A: Redis session index (2ms revoke). Option B: Stateless JWT (15m TTL).');
     assert.equal(brief.options.length, 2);

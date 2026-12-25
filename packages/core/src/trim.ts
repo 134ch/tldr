@@ -316,10 +316,26 @@ function extractInlineOptions(proseText: string): ParsedOptionCandidate[] {
       proseText
     );
   if (eitherOrMatch?.[1] && eitherOrMatch[2]) {
-    return [
-      makeLabelAndSummary(eitherOrMatch[1], 1),
-      makeLabelAndSummary(eitherOrMatch[2], 2),
-    ];
+    // "Should we use Redis, Memcached, or nothing?" is three options, not two.
+    const heads = eitherOrMatch[1]
+      .split(/\s*,\s*/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const bodies = [...heads, eitherOrMatch[2]].slice(0, 4);
+    return bodies.map((body, i) => makeLabelAndSummary(body, i + 1));
+  }
+
+  // "Pick: (1) JWT, short-lived (2) Server sessions" written on one line.
+  const numberedParts = proseText
+    .split(/(?:^|\s)\(([1-4])\)\s+/)
+    .slice(1);
+  if (numberedParts.length >= 4) {
+    const parsed: ParsedOptionCandidate[] = [];
+    for (let i = 1; i < numberedParts.length; i += 2) {
+      const body = (numberedParts[i] ?? '').replace(/[\s,;]+(?:or|and)?$/i, '').trim();
+      if (body) parsed.push(makeLabelAndSummary(body, parsed.length + 1));
+    }
+    if (parsed.length >= 2) return parsed.slice(0, 4);
   }
 
   return [];
